@@ -1,0 +1,14 @@
+# Installed and built
+node_modules/
+dist/
+
+# Secrets. None exist yet; this keeps them out if they ever do.
+.env
+.env.*
+!.env.example
+
+# Private notes and anything else not for publishing
+claude/
+
+# Claude Code settings for this computer only
+.claude/*.local.json
