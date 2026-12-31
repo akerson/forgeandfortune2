@@ -1,13 +1,12 @@
 // The daily loop: the chest, craft queue, reveals, fusing, gear and levels. Pure functions that return a new save.
-import { HEROES, HERO_IDS, STAGES, beatenBy, type HeroId } from './content'
+import { ARMOR_SHARE, HEROES, HERO_IDS, STAGES, armorMatch, beatenBy, type HeroId } from './content'
 import type { HeroSetup } from './fight'
 import { random } from './random'
 import {
-  BLUEPRINTS, CHEST_START, GAINS, GOODS, LINES, PARTS, PART_IDS, RESOURCES, before, blueprint, canUse, lineOf, pieceName, piecePower,
-  type Bag, type Blueprint, type GearType, type Goods, type Part, type Piece, type Quality,
+  ARMOR_SLOTS, BLUEPRINTS, CHEST_START, GAINS, GOODS, LINES, PARTS, PART_IDS, RESOURCES, SLOT_NAMES, before, blueprint, canUse, lineOf, pieceName, piecePower, plural, slotOf, trinketOf,
+  type Bag, type Blueprint, type GearType, type Goods, type Part, type Piece, type Quality, type Slot,
 } from './items'
 
-export type Slot = 'weapon' | 'armor'
 /** `end` is when it finishes. Its quality is settled when it is queued, so reloading cannot change it. */
 export type Job = { id: string; q: Quality; hours: number; end: number; used: Quality[] }
 export type FightLog = {
@@ -15,7 +14,7 @@ export type FightLog = {
   power: number; usedAuto: boolean; retry: boolean; skills: Record<string, number>
 }
 export type Save = {
-  version: 3
+  version: 5
   gold: number
   bag: Bag
   /** Goods waiting to be collected as of `at`, and how many of its hours are used up. */
@@ -28,7 +27,7 @@ export type Save = {
   /** How many of each blueprint have been revealed. */
   crafted: Record<string, number>
   seed: number
-  heroes: Record<HeroId, { level: number; weapon: Piece | null; armor: Piece | null }>
+  heroes: Record<HeroId, { level: number } & Record<Slot, Piece | null>>
   /** Stages beaten so far; also the index of the only stage that can be fought. */
   cleared: number
   /** Lowest share of enemy health reached on each stage. */
@@ -53,18 +52,48 @@ export const clock = (s: Save, now: number) => now + s.skipped * HOUR
 
 export function newSave(now: number, seed = Math.floor(Math.random() * 2 ** 31)): Save {
   return {
-    version: 3, gold: 0, bag: START.bag, chest: { goods: noGoods(), hours: 0, at: now },
-    parts: { fire: START.fire, earth: 0, silk: 0, heartwood: 0 },
+    version: 5, gold: 0, bag: START.bag, chest: { goods: noGoods(), hours: 0, at: now },
+    parts: { fire: START.fire, water: 0, silk: 0, heartwood: 0 },
     stock: {}, crafted: {}, seed,
     // One piece is already done, so the first visit opens with a reveal.
     slots: [[{ id: 'knife-2', q: 1, hours: 1, end: now, used: [] }], ...Array.from({ length: SLOTS - 1 }, () => [])],
-    heroes: Object.fromEntries(HERO_IDS.map((h) => [h, { level: 1, weapon: null, armor: null }])) as Save['heroes'],
+    heroes: Object.fromEntries(HERO_IDS.map((h) => [h, { level: 1, weapon: null, head: null, chest: null, boots: null, trinket: null }])) as Save['heroes'],
     cleared: 0, best: {}, auto: false, speed: 1, log: [], skipped: 0, powerOverride: null,
   }
 }
 
-/** Version 2 filled bins directly and paid for repeat wins. Time since the last visit goes into the chest instead. */
+/** Brings an older save up to date. */
 export function upgrade(old: any): Save {
+  if (old.version === 2) old = addChest(old)
+  if (old.version === 3) old = splitArmor(old)
+  return old.version === 4 ? earthToWater(old) : old
+}
+
+/** Version 4 had Earth as a fourth element. Its gear kept the same ids, so only the crystals need to move. */
+function earthToWater(old: any): Save {
+  const swap = ({ earth, ...rest }: any) => ({ ...rest, water: earth ?? rest.water })
+  return { ...old, version: 5, parts: swap(old.parts), chest: { ...old.chest, goods: swap(old.chest.goods) } }
+}
+
+/** Version 3 had one suit of armor. Each becomes a cap, vest and boots of the same quality, which together give the same power. */
+function splitArmor(old: any) {
+  const NEW: Record<string, number> = { 'armor-1': 1, 'armor-2': 4, 'armor-3': 5 }
+  const as = (type: string, p: Piece | null) => (p ? { id: `${type}-${NEW[p.id]}`, q: p.q } : null)
+  const spread = <T,>(from: Record<string, T>) => Object.fromEntries(Object.entries(from).flatMap(([id, v]) => (NEW[id] ? ARMOR_SLOTS.map((t) => [`${t}-${NEW[id]}`, v]) : [[id, v]]))) as Record<string, T>
+  const { heroes, ...rest } = old
+  const save = {
+    ...rest, version: 4, stock: spread(old.stock), crafted: spread(old.crafted),
+    heroes: Object.fromEntries(HERO_IDS.map((h) => {
+      const { level, weapon, armor } = heroes[h]
+      return [h, { level, weapon, head: as('head', armor), chest: as('chest', armor), boots: as('boots', armor), trinket: null }]
+    })) as Save['heroes'],
+    slots: old.slots.map((jobs: Job[]) => jobs.map((j) => (NEW[j.id] ? { ...j, id: `chest-${NEW[j.id]}` } : j))),
+  }
+  // Work in progress turns into the vest, so its cap and boots are handed over now.
+  return (old.slots as Job[][]).flat().filter((j) => NEW[j.id]).reduce((s, j) => add(add(s, as('head', j)!, 1), as('boots', j)!, 1), save as Save)
+}
+/** Version 2 filled bins directly and paid for repeat wins. Time since the last visit goes into the chest instead. */
+function addChest(old: any) {
   const { bins, spoils, ...rest } = old
   return {
     ...rest, version: 3, gold: old.gold + 75 * spoils.count,
@@ -113,7 +142,6 @@ function add(s: Save, p: Piece, n: number): Save {
 export const spares = (s: Save): (Piece & { n: number })[] =>
   BLUEPRINTS.flatMap((b) => ([3, 2, 1, 0] as Quality[]).map((q) => ({ id: b.id, q, n: stockOf(s, b.id)[q] }))).filter((p) => p.n > 0)
 
-export const slotOf = (id: string): Slot => (blueprint(id).type === 'armor' ? 'armor' : 'weapon')
 export const same = (a: Piece | null, b: Piece) => a?.id === b.id && a.q === b.q
 /** Uses a spare if there is one, otherwise swaps with the hero who has it. */
 export function equip(s: Save, hero: HeroId, p: Piece): Save {
@@ -128,11 +156,26 @@ export function equip(s: Save, hero: HeroId, p: Piece): Save {
   if (!other) return s
   return { ...s, heroes: { ...s.heroes, [hero]: worn(hero, { id: p.id, q: p.q }), [other]: worn(other, old) } }
 }
-/** A hero this piece would make stronger, without costing them their element. Biggest gain first. */
+/** The chapter's enemies, weighted by health, so advice about elements does not change from stage to stage. */
+const FOES = STAGES.flatMap((x) => x.enemies), FOE_HEALTH = FOES.reduce((n, e) => n + e.hp, 0)
+/** How good armor is here. Taking less damage counts for half as much as the same share of stamina and power. */
+export function armorWorth(p: Piece | null) {
+  const el = p && blueprint(p.id).element
+  return piecePower(p) - (el ? (ARMOR_SHARE / 2) * FOES.reduce((n, e) => n + (e.hp / FOE_HEALTH) * armorMatch(el, e.element), 0) : 0)
+}
+/** A hero this piece would make stronger, without costing them their weapon's element. Biggest gain first. */
 export function upgradeFor(s: Save, p: Piece): HeroId | undefined {
-  const gain = (h: HeroId) => piecePower(p) - piecePower(s.heroes[h][slotOf(p.id)])
+  const slot = slotOf(p.id)
+  const gain = (h: HeroId) => {
+    const old = s.heroes[h][slot]
+    if (slot === 'weapon') return piecePower(p) - piecePower(old)
+    if (slot !== 'trinket') return armorWorth(p) - armorWorth(old)
+    // Trinkets do different things, so only a better copy of the same one is clearly an upgrade.
+    return !old ? 1 : old.id === p.id ? p.q - old.q : 0
+  }
   return HERO_IDS.filter((h) => {
-    const old = s.heroes[h][slotOf(p.id)], had = old && blueprint(old.id).element, has = blueprint(p.id).element
+    if (slot !== 'weapon') return gain(h) > 1e-9
+    const old = s.heroes[h].weapon, had = old && blueprint(old.id).element, has = blueprint(p.id).element
     return canUse(h, p.id) && gain(h) > 1e-9 && (!had || had === has)
   }).sort((a, b) => gain(b) - gain(a))[0]
 }
@@ -222,13 +265,15 @@ export const levelUp = (s: Save, h: HeroId): Save =>
 /** 1 is a brand new hero, the same scale the fight tests use. */
 export function heroPower(s: Save, h: HeroId) {
   if (s.powerOverride) return s.powerOverride
-  const { level, weapon, armor } = s.heroes[h]
-  return (1 + (level - 1) * LEVEL.power) * (1 + piecePower(weapon) + piecePower(armor))
+  const mine = s.heroes[h]
+  return (1 + (mine.level - 1) * LEVEL.power) * SLOT_NAMES.reduce((n, slot) => n + piecePower(mine[slot]), 1)
 }
 export const teamPower = (s: Save) => HERO_IDS.reduce((n, h) => n + heroPower(s, h), 0) / HERO_IDS.length
 export const elementOf = (p: Piece | null) => (p ? blueprint(p.id).element : null)
+/** The element of each armor piece that has one. */
+export const armorElements = (s: Save, h: HeroId) => ARMOR_SLOTS.flatMap((slot) => elementOf(s.heroes[h][slot]) ?? [])
 export const teamSetup = (s: Save) =>
-  Object.fromEntries(HERO_IDS.map((h) => [h, { power: heroPower(s, h), weapon: elementOf(s.heroes[h].weapon), armor: elementOf(s.heroes[h].armor) }])) as Record<HeroId, HeroSetup>
+  Object.fromEntries(HERO_IDS.map((h) => [h, { power: heroPower(s, h), weapon: elementOf(s.heroes[h].weapon), armor: armorElements(s, h), trinket: trinketOf(s.heroes[h].trinket) }])) as Record<HeroId, HeroSetup>
 
 /** A stage can be won once. Winning pays nothing by itself; it makes the chest fill faster from then on. */
 export const canFight = (s: Save, index: number) => index === s.cleared && index < STAGES.length
@@ -252,7 +297,8 @@ export function nextGoal(s: Save, now: number, stageIndex: number, afterLoss = f
   if (hours >= CHEST.cap) return { text: 'Your chest is full. Collect it to start it filling again.', go: 'chest' }
 
   // The right element first, then plain power.
-  const lacking = (['revere', 'zoe'] as const).filter((h) => elementOf(s.heroes[h].weapon) !== want)
+  // Only attackers who rely on their weapon for an element.
+  const lacking = HERO_IDS.filter((h) => HEROES[h].role === 'Attacker' && !HEROES[h].element && elementOf(s.heroes[h].weapon) !== want)
   for (const h of lacking) {
     const p = spares(s).find((x) => canUse(h, x.id) && elementOf(x) === want)
     if (p) return { text: `Give ${HEROES[h].name} your ${pieceName(p)}. ${foe.name} is weak to ${want}.`, go: 'heroes', hero: h }
@@ -267,9 +313,16 @@ export function nextGoal(s: Save, now: number, stageIndex: number, afterLoss = f
     if (!b || queued(b.id)) continue
     if (canCraft(s, b)) return { text: `${foe.name} is weak to ${want}. Craft a ${b.name}.`, go: 'forge', line: type }
     const prev = before(b)!
-    if (!isUnlocked(s, b) && canCraft(s, prev) && !queued(prev.id)) return { text: `${prev.name}s lead to a ${b.name}. Queue a few.`, go: 'forge', line: type }
+    if (!isUnlocked(s, b) && canCraft(s, prev) && !queued(prev.id)) return { text: `${plural(prev.name)} lead to a ${b.name}. Queue a few.`, go: 'forge', line: type }
   }
   if (s.slots.some((_, i) => !waiting(s, i, now).length)) {
+    // Fill bare slots before making spares.
+    const making = s.slots.flat().map((j) => blueprint(j.id).type)
+    const bare = [...ARMOR_SLOTS, 'trinket' as const].find((t) => !making.includes(t) && lineOf(t).some((b) => canCraft(s, b)) && HERO_IDS.some((h) => !s.heroes[h][t]))
+    if (bare) {
+      const h = HERO_IDS.find((x) => !s.heroes[x][bare])!
+      return { text: `${HEROES[h].name} has nothing in the ${bare} slot. Craft something for it.`, go: 'forge', line: bare }
+    }
     const line = LINES.find((t) => lineOf(t).some((b) => canCraft(s, b)))
     if (line) return { text: 'A craft slot is empty. Put something on.', go: 'forge', line }
   }

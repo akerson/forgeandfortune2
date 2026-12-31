@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { STAGES } from './content'
+import { HERO_IDS, STAGES } from './content'
 import * as E from './economy'
-import { BLUEPRINTS, blueprint, type Quality } from './items'
+import { BLUEPRINTS, blueprint, type Piece, type Quality } from './items'
 
 const T = new Date(2026, 11, 28, 8).getTime(), H = 3_600_000
 const fresh = () => E.newSave(T, 7)
-const rich = (): E.Save => ({ ...fresh(), slots: [[], [], []], bag: { iron: 999, wood: 999, cloth: 999 }, parts: { fire: 99, earth: 99, silk: 99, heartwood: 99 } })
+const rich = (): E.Save => ({ ...fresh(), slots: [[], [], []], bag: { iron: 999, wood: 999, cloth: 999 }, parts: { fire: 99, water: 99, silk: 99, heartwood: 99 } })
 const win = (stage: string, at = T): E.FightLog => ({ stage, at, win: true, enemyLeft: 0, turns: 20, seconds: 60, power: 1, usedAuto: false, retry: false, skills: {} })
 
 describe('the first visit', () => {
@@ -16,7 +16,7 @@ describe('the first visit', () => {
   })
   it('can fill every slot', () => {
     let s = E.collect(fresh(), T).save
-    for (const id of ['knife-1', 'staff-1', 'armor-1']) s = E.craft(s, id, T)
+    for (const id of ['knife-1', 'staff-1', 'chest-1']) s = E.craft(s, id, T)
     expect(s.slots.map((j) => j.length)).toEqual([1, 1, 1])
   })
 })
@@ -42,11 +42,38 @@ describe('the chest', () => {
   it('gains something from every stage', () => { for (let i = 0; i < STAGES.length; i++) expect(E.perDay(i + 1).gold).toBeGreaterThan(E.perDay(i).gold) })
 })
 
+/** The same save with one suit of armor per hero, as older versions had. */
+const one = (s: E.Save, armor: Piece | null = null): any =>
+  ({ ...s, version: 3, heroes: Object.fromEntries(HERO_IDS.map((h) => [h, { level: 2, weapon: null, armor }])) })
+
+describe('saves from before armor had three pieces', () => {
+  it('turn each suit into a set worth the same', () => {
+    const s = E.upgrade({ ...one(rich(), { id: 'armor-2', q: 2 }), stock: { 'armor-3': [1, 0, 2, 0], 'knife-1': [1, 0, 0, 0] }, crafted: { 'armor-1': 5, 'armor-2': 2 } })
+    expect(s.heroes.zoe).toEqual({ level: 2, weapon: null, head: { id: 'head-4', q: 2 }, chest: { id: 'chest-4', q: 2 }, boots: { id: 'boots-4', q: 2 }, trinket: null })
+    expect(E.heroPower(s, 'zoe')).toBeCloseTo(1.025 * (1 + 0.08 * 1.7))
+    expect(s.stock).toEqual({ 'head-5': [1, 0, 2, 0], 'chest-5': [1, 0, 2, 0], 'boots-5': [1, 0, 2, 0], 'knife-1': [1, 0, 0, 0] })
+    expect(s.crafted).toMatchObject({ 'boots-1': 5, 'head-4': 2 })
+  })
+  it('keep armor being worked on', () => {
+    const s = E.upgrade({ ...one(rich()), slots: [[{ id: 'armor-2', q: 1, hours: 2, end: T + H, used: [0, 0] }], [], []] })
+    expect([s.slots[0][0].id, E.stockOf(s, 'head-4'), E.stockOf(s, 'boots-4')]).toEqual(['chest-4', [0, 1, 0, 0], [0, 1, 0, 0]])
+    expect(E.cancel(s, 0, T + H, T).slots[0]).toEqual([])
+  })
+})
+
+it('turns Earth crystals into Water ones in older saves', () => {
+  const now = rich(), { water, ...parts } = now.parts, { water: _, ...goods } = now.chest.goods
+  const s = E.upgrade({ ...now, version: 4, parts: { ...parts, earth: 7 }, chest: { ...now.chest, goods: { ...goods, earth: 1.5 } } })
+  expect([s.version, s.parts, s.chest.goods.water]).toEqual([5, { ...now.parts, water: 7 }, 1.5])
+  expect(s.parts).not.toHaveProperty('earth')
+})
+
 describe('saves from before the chest', () => {
   it('keep their goods, and time away goes in the chest', () => {
-    const { bag, chest, ...rest } = fresh()
+    const { bag, chest, ...rest } = one(fresh())
     const s = E.upgrade({ ...rest, version: 2, gold: 40, cleared: 1, bins: { iron: 12.7, wood: 3, cloth: 0, at: T }, spoils: { count: 2, at: T } })
-    expect([s.version, s.gold, s.bag, s.cleared]).toEqual([3, 190, { iron: 12, wood: 3, cloth: 0 }, 1])
+    expect([s.version, s.gold, s.bag, s.cleared]).toEqual([5, 190, { iron: 12, wood: 3, cloth: 0 }, 1])
+    expect(E.chestAt(s, T + 24 * H).goods.water).toBe(0)
     expect(E.chestAt(s, T + 24 * H).goods.fire).toBeCloseTo(E.perDay(1).fire)
     expect(s).not.toHaveProperty('bins')
   })
@@ -63,8 +90,8 @@ describe('queues', () => {
   })
   it('have no limit but what you can pay for', () => {
     let s = rich()
-    for (let i = 0; i < 200; i++) s = E.craft(s, 'armor-1', T)
-    expect([s.slots.flat().length, s.bag.cloth]).toEqual([124, 7])
+    for (let i = 0; i < 200; i++) s = E.craft(s, 'chest-1', T)
+    expect([s.slots.flat().length, s.bag.cloth]).toEqual([200, 199])
   })
   it('start new work now, not when old work finished', () => {
     const s = E.craft(E.craft(E.craft(E.craft(rich(), 'knife-1', T), 'knife-1', T), 'knife-1', T), 'knife-1', T + 50 * H)
@@ -79,10 +106,10 @@ describe('queues', () => {
   })
   it('move waiting work up when something is cancelled', () => {
     let s = rich()
-    for (const id of ['knife-1', 'staff-1', 'sword-1', 'armor-1', 'knife-1', 'staff-1', 'sword-1']) s = E.craft(s, id, T)
+    for (const id of ['knife-1', 'staff-1', 'sword-1', 'chest-1', 'knife-1', 'staff-1', 'sword-1']) s = E.craft(s, id, T)
     const now = T + 60_000, left = E.cancel(s, 0, s.slots[0][0].end, now)
     expect(left.slots.map((j) => j.length)).toEqual([2, 2, 2])
-    expect(left.slots[0][0]).toMatchObject({ id: 'armor-1', end: now + 120_000 })
+    expect(left.slots[0][0]).toMatchObject({ id: 'chest-1', end: now + 60_000 })
     expect(left.slots[1][0]).toEqual(s.slots[1][0])
     expect(E.upNext(left, now).map((x) => x.job.id)).toEqual(['knife-1', 'staff-1', 'sword-1'])
   })
@@ -123,6 +150,17 @@ describe('gear', () => {
     expect([s.heroes.troy.weapon?.q, s.heroes.zoe.weapon]).toEqual([1, null])
   })
   it('refuses the wrong weapon type', () => { const s: E.Save = { ...rich(), stock: { 'sword-1': [1, 0, 0, 0] } }; expect(E.equip(s, 'zoe', { id: 'sword-1', q: 0 })).toBe(s) })
+  it('suggests armor for this chapter, not against it', () => {
+    const s: E.Save = { ...rich(), heroes: { ...rich().heroes, beorn: { ...rich().heroes.beorn, head: { id: 'head-1', q: 0 } } } }
+    const full = { ...s, heroes: Object.fromEntries(HERO_IDS.map((h) => [h, { ...s.heroes[h], head: { id: 'head-1', q: 0 } }])) as E.Save['heroes'] }
+    expect(E.upgradeFor(full, { id: 'head-2', q: 0 })).toBeDefined()
+    expect(E.upgradeFor(full, { id: 'head-3', q: 0 })).toBeUndefined()
+  })
+  it('puts every kind of gear in its own slot', () => {
+    let s: E.Save = { ...rich(), stock: Object.fromEntries(['head-2', 'chest-2', 'boots-2', 'trinket-1'].map((id) => [id, [1, 0, 0, 0]])) }
+    for (const id of Object.keys(s.stock)) s = E.equip(s, 'troy', { id, q: 0 })
+    expect(E.teamSetup(s).troy).toMatchObject({ armor: ['Fire', 'Fire', 'Fire'], trinket: { kind: 'mend', amount: 0.03 } })
+  })
   it('fuses three into one better, and stops at Epic', () => {
     const s: E.Save = { ...rich(), stock: { 'staff-1': [4, 0, 0, 3] } }
     expect(E.stockOf(E.fuse(s, { id: 'staff-1', q: 0 }), 'staff-1')).toEqual([1, 1, 0, 3])

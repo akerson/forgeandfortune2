@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { HEROES, METEOR_NAMES, STAGES, type HeroId, type Skill, type SkillId } from '../rules/content'
-import { elementOf, nextGoal, teamPower, teamSetup, type FightLog, type Save } from '../rules/economy'
+import { HEROES, STAGES, skillElement, type Skill, type SkillId } from '../rules/content'
+import { nextGoal, teamPower, teamSetup, type FightLog, type Save } from '../rules/economy'
 import { act, advance, alive, autoChoice, createFight, defender, enemyHealthLeft, rage, skillsOf, unit, upcoming, type Fight, type FightEvent, type Unit } from '../rules/fight'
 import { GAINS } from '../rules/items'
 import { ElementIcon, Gains, art } from './bits'
@@ -56,7 +56,6 @@ export function FightScreen({ save, setSave, stageIndex, retry, onFinish, onRetr
 
   const hero = fight.waiting && !auto ? fight.waiting : null
   const multiplier = rage(fight)
-  const weapon = (h: HeroId) => elementOf(save.heroes[h].weapon)
   const aimed = new Set(fight.enemies.filter(alive).map((e) => e.aim))
   const frontFoe = defender(fight.enemies)?.id, frontHero = defender(fight.heroes)?.id
   const line = beat.events.find((e) => e.type === 'act')
@@ -64,7 +63,7 @@ export function FightScreen({ save, setSave, stageIndex, retry, onFinish, onRetr
   const card = (u: Unit) => {
     const foe = u.side === 'enemy'
     const canPick = !!picking && alive(u) && (picking.target === 'enemy') === foe
-    const el = foe ? u.weapon : weapon(u.id as HeroId)
+    const el = u.own ?? u.weapon
     const floats = beat.events.filter((e) => 'amount' in e && e.dst === u.id) as Extract<FightEvent, { amount: number }>[]
     const size = foe ? (u.art === 'oak' ? 150 : 100) * u.size : 84
     return (
@@ -121,10 +120,10 @@ export function FightScreen({ save, setSave, stageIndex, retry, onFinish, onRetr
             <p>{picking ? <>Choose {picking.target === 'ally' ? 'an ally' : 'an enemy'} for {picking.name}. <button onClick={() => setPicking(null)}>Back</button></> : `${HEROES[hero].name}'s turn`}</p>
             <div className="cards">
               {skillsOf(fight, hero).map((s) => {
-                const el = weapon(hero), name = s.id === 'meteor' && el ? METEOR_NAMES[el] : s.name
+                const u = unit(fight, hero), el = s.hurts && skillElement(s.id, u.own, u.weapon)
                 return (
-                  <button key={s.id} disabled={s.wait > 0} aria-pressed={picking?.id === s.id} onClick={() => (s.target ? setPicking({ ...s, name }) : choose(s.id))}>
-                    <b>{name}</b><small>{s.wait > 0 ? `Ready in ${s.wait} ${s.wait === 1 ? 'turn' : 'turns'}` : s.short}</small>
+                  <button key={s.id} disabled={s.wait > 0} aria-pressed={picking?.id === s.id} onClick={() => (s.target ? setPicking(s) : choose(s.id))}>
+                    <b>{el && <ElementIcon of={el} size={16} />}{s.name}</b><small>{s.wait > 0 ? `Ready in ${s.wait} ${s.wait === 1 ? 'turn' : 'turns'}` : s.short}</small>
                   </button>
                 )
               })}

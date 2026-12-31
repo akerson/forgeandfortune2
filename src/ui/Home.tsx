@@ -103,7 +103,7 @@ export function Home({ save, setSave, stage: index, setStage, tab, setTab, onBat
 
         <div className="team">
           {HERO_IDS.map((h) => {
-            const el = elementOf(save.heroes[h].weapon)
+            const el = HEROES[h].element ?? elementOf(save.heroes[h].weapon)
             return (
               <button key={h} onClick={() => showHero(h)} aria-label={`${HEROES[h].name}, rating ${Math.round(heroPower(save, h) * 100)}`}>
                 <Sprite name={h} size={88} />
@@ -167,7 +167,7 @@ export function Home({ save, setSave, stage: index, setStage, tab, setTab, onBat
           <span className="swords"><Icon src="sword-1.png" size={46} /><Icon src="sword-1.png" size={46} /></span><span>Home</span>
         </button>
         {nav('fuse', 'Fuse', 'fuse.png')}
-        {nav('gear', 'Gear', 'armor-1.png')}
+        {nav('gear', 'Gear', 'chest-1.png')}
       </nav>
     </div>
   )

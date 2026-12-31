@@ -1,9 +1,17 @@
-// Chapter 1 data. Numbers come from the design doc; balance/e14.mjs is the reference.
-export const ELEMENTS = ['Fire', 'Water', 'Nature', 'Earth'] as const
+// Chapter 1 data. Numbers come from the design doc; balance/e14.mjs is the reference, except that
+// the elements, and the spider's and Oak's health, were retuned for three elements and Zoe's own Fire.
+export const ELEMENTS = ['Fire', 'Water', 'Nature'] as const
 export type Element = (typeof ELEMENTS)[number]
 
 /** Each element deals double damage to the one it maps to. */
-export const BEATS: Record<Element, Element> = { Water: 'Fire', Fire: 'Nature', Nature: 'Earth', Earth: 'Water' }
+export const BEATS: Record<Element, Element> = { Water: 'Fire', Fire: 'Nature', Nature: 'Water' }
+/** What each armor piece adds to, or takes off, a hit. Three pieces make a full set, so half in total. */
+export const ARMOR_SHARE = 1 / 6
+/** Armor resists the element its own element beats, and is weak to the one that beats it. */
+export const armorMatch = (piece: Element, attack: Element) => (BEATS[piece] === attack ? -1 : BEATS[attack] === piece ? 1 : 0)
+/** Damage taken from an element. Pieces add up, so mixed sets cancel out and nobody becomes immune. */
+export const damageTaken = (pieces: Element[], attack: Element | null) =>
+  attack ? 1 + ARMOR_SHARE * pieces.reduce((n, p) => n + armorMatch(p, attack), 0) : 1
 export const beatenBy = (e: Element) => ELEMENTS.find((x) => BEATS[x] === e)!
 
 export const HERO_IDS = ['beorn', 'troy', 'revere', 'zoe'] as const // also the defending order, front to back
@@ -12,12 +20,17 @@ export type WeaponType = 'sword' | 'staff' | 'knife'
 
 export type SkillId =
   | 'strike' | 'riposte' | 'protect' | 'restore' | 'rejuvenate' | 'meteor' | 'apocalypse' | 'doubleTap' | 'coldCuts'
-export type Skill = { id: SkillId; name: string; cooldown: number; short: string; text: string; target?: 'ally' | 'enemy' }
+export type Skill = { id: SkillId; name: string; cooldown: number; short: string; text: string; target?: 'ally' | 'enemy'
+  /** Whether it deals damage, so its element matters. */
+  hurts?: boolean
+}
 
-const strike: Skill = { id: 'strike', name: 'Strike', cooldown: 0, short: '100% damage', text: 'Deals 100% to the defender.' }
+const strike: Skill = { id: 'strike', name: 'Strike', cooldown: 0, short: '100% damage', text: 'Deals 100% to the defender.', hurts: true }
 
 export type Hero = {
   id: HeroId; name: string; role: string; weapon: WeaponType
+  /** Element of the second and third skills. Without one, they use the weapon's element. */
+  element: Element | null
   hp: number; def: number; pow: number; spd: number
   /** Chance for each hit to deal double damage. */
   crit: number
@@ -26,16 +39,16 @@ export type Hero = {
 
 export const HEROES: Record<HeroId, Hero> = {
   beorn: {
-    id: 'beorn', name: 'Beorn', role: 'Tank', weapon: 'sword', hp: 1200, def: 60, pow: 80, spd: 90, crit: 0.05,
+    id: 'beorn', name: 'Beorn', role: 'Tank', weapon: 'sword', element: null, hp: 1200, def: 60, pow: 80, spd: 90, crit: 0.05,
     skills: [
       strike,
-      { id: 'riposte', name: 'Riposte', cooldown: 3, short: 'Halve a hit, strike back', text: 'Halves the next hit he takes, then counterattacks for 200%.' },
+      { id: 'riposte', name: 'Riposte', cooldown: 3, short: 'Halve a hit, strike back', text: 'Halves the next hit he takes, then counterattacks for 200%.', hurts: true },
       { id: 'protect', name: 'Stay Behind Me', cooldown: 4, short: 'Shield all allies', text: 'Takes half the damage dealt to allies until his next turn.' },
     ],
     passive: { name: 'Reinforce', text: 'Takes 20% less damage while he is the defender.' },
   },
   troy: {
-    id: 'troy', name: 'Troy', role: 'Support', weapon: 'staff', hp: 800, def: 30, pow: 90, spd: 100, crit: 0.05,
+    id: 'troy', name: 'Troy', role: 'Support', weapon: 'staff', element: null, hp: 800, def: 30, pow: 90, spd: 100, crit: 0.05,
     skills: [
       { ...strike, short: 'Hit, small heal' },
       { id: 'restore', name: 'Restore', cooldown: 2, short: 'Big heal, one ally', text: 'Heals one ally for 200%.', target: 'ally' },
@@ -44,20 +57,20 @@ export const HEROES: Record<HeroId, Hero> = {
     passive: { name: 'Light Touch', text: 'Strike also heals the most injured ally for 35%.' },
   },
   revere: {
-    id: 'revere', name: 'Revere', role: 'Attacker', weapon: 'knife', hp: 700, def: 20, pow: 110, spd: 115, crit: 0.2,
+    id: 'revere', name: 'Revere', role: 'Attacker', weapon: 'knife', element: null, hp: 700, def: 20, pow: 110, spd: 115, crit: 0.2,
     skills: [
       strike,
-      { id: 'doubleTap', name: 'Double Tap', cooldown: 2, short: 'Two 100% hits', text: 'Hits the defender twice for 100% each.' },
-      { id: 'coldCuts', name: 'Cold Cuts', cooldown: 4, short: 'Any enemy, 2x if seared', text: 'Deals 150% to any enemy, or 300% if it has a debuff. Ignores the defender.', target: 'enemy' },
+      { id: 'doubleTap', name: 'Double Tap', cooldown: 2, short: 'Two 100% hits', text: 'Hits the defender twice for 100% each.', hurts: true },
+      { id: 'coldCuts', name: 'Cold Cuts', cooldown: 4, short: 'Any enemy, 2x if seared', text: 'Deals 150% to any enemy, or 300% if it has a debuff. Ignores the defender.', hurts: true, target: 'enemy' },
     ],
     passive: { name: 'Lucky Seven', text: 'Every seventh hit is a crit.' },
   },
   zoe: {
-    id: 'zoe', name: 'Zoe', role: 'Attacker', weapon: 'staff', hp: 650, def: 20, pow: 120, spd: 95, crit: 0.1,
+    id: 'zoe', name: 'Zoe', role: 'Attacker', weapon: 'staff', element: 'Fire', hp: 650, def: 20, pow: 120, spd: 95, crit: 0.1,
     skills: [
       strike,
-      { id: 'meteor', name: 'Meteor', cooldown: 3, short: 'Hit all, apply Sear', text: 'Deals 75% to all enemies and applies Sear: 25% on each of their next three turns.' },
-      { id: 'apocalypse', name: 'Apocalypse', cooldown: 6, short: 'Charge, then 500%', text: 'Charges this turn, then deals 500% to the defender on her next.' },
+      { id: 'meteor', name: 'Meteor', cooldown: 3, short: 'Hit all, apply Sear', text: 'Deals 75% to all enemies and applies Sear: 25% on each of their next three turns.', hurts: true },
+      { id: 'apocalypse', name: 'Apocalypse', cooldown: 6, short: 'Charge, then 500%', text: 'Charges this turn, then deals 500% to the defender on her next.', hurts: true },
     ],
     passive: { name: 'Catastrophe', text: 'Her hits deal 15% more to enemies with Sear.' },
   },
@@ -69,8 +82,8 @@ export const statsAt = (id: HeroId, rating: number) => {
   return { max: hp * rating, pow: pow * rating, def, spd, crit }
 }
 
-/** Zoe's group attack is renamed by the essence in her weapon. */
-export const METEOR_NAMES: Record<Element, string> = { Fire: 'Meteor', Water: 'Deluge', Nature: 'Bramblefall', Earth: 'Rockslide' }
+/** The first skill always follows the weapon. The others follow the hero, or the weapon if the hero has no element. */
+export const skillElement = (skill: SkillId, own: Element | null, weapon: Element | null) => (skill === 'strike' ? weapon : own ?? weapon)
 
 /** One step of an enemy's repeating pattern. `fresh` replaces `mult` while the enemy is at full health. */
 export type EnemyAct = { do: 'strike' | 'back' | 'wilt' | 'heal' | 'aim' | 'wallop'; mult: number; fresh?: number }
@@ -84,7 +97,7 @@ export type Stage = {
   enemies: EnemySpec[]
   /** Enemy damage multiplies by (1 + growth) each round after `calm` rounds. */
   enrage: { calm: number; growth: number }
-  /** Percent power that wins on paper with one matching weapon. */
+  /** Percent power that wins with the right knife and no armor. `auto` is measured; `manual` is from paper, before Zoe had her own element. */
   need: { manual: number; auto: number }
   boss?: boolean
 }
@@ -99,7 +112,7 @@ export const STAGES: Stage[] = [
       { id: 'ooze', name: 'Green Ooze', art: 'ooze', hp: 1700, def: 20, pow: 115, spd: 80, element: 'Nature', acts: oozeActs },
       { id: 'bee', name: 'Bumbling Bee', art: 'bee', hp: 890, def: 10, pow: 120, spd: 105, element: 'Nature', acts: beeActs },
     ],
-    enrage: { calm: 1, growth: 3 }, need: { manual: 80, auto: 90 },
+    enrage: { calm: 1, growth: 3 }, need: { manual: 80, auto: 78 },
   },
   {
     id: '2', label: 'Stage 2', name: 'Bee Crossing', tip: 'Bees hit harder at full health. Zoe can chip them all at once.',
@@ -108,20 +121,20 @@ export const STAGES: Stage[] = [
       { id: 'bee1', name: 'Bumbling Bee', art: 'bee', hp: 550, def: 10, pow: 135, spd: 105, element: 'Nature', acts: beeActs },
       { id: 'bee2', name: 'Bumbling Bee', art: 'bee', hp: 550, def: 10, pow: 135, spd: 105, element: 'Nature', acts: beeActs },
     ],
-    enrage: { calm: 1, growth: 3 }, need: { manual: 96, auto: 126 },
+    enrage: { calm: 1, growth: 3 }, need: { manual: 96, auto: 110 },
   },
   {
-    id: '3', label: 'Stage 3', name: 'Webbed Path', tip: 'The spider hits your back row, three times as hard until it is hurt.',
+    id: '3', label: 'Stage 3', name: 'Webbed Path', tip: 'The spider hits your back row, three times as hard until it is hurt. Water is strong against it.',
     enemies: [
-      { id: 'mush', name: 'Minimush', art: 'minimush', hp: 1270, def: 30, pow: 130, spd: 85, element: 'Earth', acts: [{ do: 'wilt', mult: 1 }, { do: 'strike', mult: 1 }] },
-      { id: 'spider', name: 'Scary Spider', art: 'spider', hp: 1015, def: 15, pow: 155, spd: 95, element: 'Nature', acts: [{ do: 'back', mult: 1, fresh: 3 }] },
+      { id: 'mush', name: 'Minimush', art: 'minimush', hp: 1270, def: 30, pow: 130, spd: 85, element: 'Nature', acts: [{ do: 'wilt', mult: 1 }, { do: 'strike', mult: 1 }] },
+      { id: 'spider', name: 'Scary Spider', art: 'spider', hp: 1220, def: 15, pow: 155, spd: 95, element: 'Fire', acts: [{ do: 'back', mult: 1, fresh: 3 }] },
     ],
-    enrage: { calm: 1, growth: 3 }, need: { manual: 98, auto: 104 },
+    enrage: { calm: 1, growth: 3 }, need: { manual: 98, auto: 116 },
   },
   {
     id: '4', label: 'Stage 4', name: 'Sapling Grove', tip: 'Little Oak announces its Wallop. Beorn can shield the target.',
     enemies: [
-      { id: 'scout', name: 'Elf Scout', art: 'scout', hp: 1140, def: 15, pow: 155, spd: 100, element: 'Water', acts: [{ do: 'strike', mult: 1 }, { do: 'strike', mult: 2 }] },
+      { id: 'scout', name: 'Elf Scout', art: 'scout', hp: 1140, def: 15, pow: 155, spd: 100, element: 'Fire', acts: [{ do: 'strike', mult: 1 }, { do: 'strike', mult: 2 }] },
       { id: 'sapling', name: 'Little Oak', art: 'oak', size: 0.7, hp: 2980, def: 20, pow: 160, spd: 80, element: 'Nature', acts: [{ do: 'strike', mult: 1 }, { do: 'strike', mult: 1 }, { do: 'aim', mult: 0 }, { do: 'wallop', mult: 2.5 }] },
     ],
     enrage: { calm: 0.5, growth: 3 }, need: { manual: 116, auto: 132 },
@@ -129,7 +142,7 @@ export const STAGES: Stage[] = [
   {
     id: 'oak', label: 'Boss', name: 'Loathing Oak', tip: 'Tree Wallop hits a marked hero hard. Shield them with Beorn.', boss: true,
     enemies: [
-      { id: 'oak', name: 'Loathing Oak', art: 'oak', size: 1.25, hp: 10000, def: 30, pow: 145, spd: 80, element: 'Nature', acts: [{ do: 'strike', mult: 1.5 }, { do: 'strike', mult: 1.5 }, { do: 'aim', mult: 1 }, { do: 'wallop', mult: 3.5 }] },
+      { id: 'oak', name: 'Loathing Oak', art: 'oak', size: 1.25, hp: 12000, def: 30, pow: 145, spd: 80, element: 'Nature', acts: [{ do: 'strike', mult: 1.5 }, { do: 'strike', mult: 1.5 }, { do: 'aim', mult: 1 }, { do: 'wallop', mult: 3.5 }] },
     ],
     enrage: { calm: 4, growth: 1 }, need: { manual: 138, auto: 144 },
   },

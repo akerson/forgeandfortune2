@@ -115,12 +115,19 @@ img { display: block; }
 .line b, .line small { display: block; }
 .line small { color: var(--soft); }
 .line u { color: #a3430f; text-decoration: none; font-size: 14px; }
+.line em { color: var(--soft); font-style: normal; font-size: 14px; }
+.slots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.slots button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 2px 6px; border: 3px solid transparent; border-radius: 12px; background: var(--card); }
+.slots [aria-expanded='true'] { border-color: var(--ember); }
+.slots small { color: var(--soft); text-transform: capitalize; }
+.slots .empty .gear { opacity: .35; }
+.taken { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 8px; font-size: 14px; }
+.taken span { display: inline-flex; align-items: center; gap: 4px; }
 .options { margin: 8px 0 0 14px; padding-left: 10px; border-left: 3px solid var(--edge); }
 .gear { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; background: #b9c9d3; }
-.gear.Fire { background: #ef9a86; } .gear.Water { background: #8cc3ee; } .gear.Nature { background: #a5d582; } .gear.Earth { background: #dcb583; }
+.gear.Fire { background: #ef9a86; } .gear.Water { background: #8cc3ee; } .gear.Nature { background: #a5d582; }
 .q1 { --q: #3f9d4b; } .q2 { --q: #2f7fd6; } .q3 { --q: #a63fd0; }
 .gear.q1, .gear.q2, .gear.q3 { box-shadow: 0 0 0 3px var(--q); }
-.line.empty .gear { opacity: .45; }
 .parcel { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; background: var(--gold); box-shadow: inset 0 -4px 0 #c98a1c; font: 400 26px var(--display); animation: nudge 1.6s infinite; }
 @keyframes nudge { 0%, 80%, 100% { rotate: 0deg; } 86% { rotate: -9deg; } 94% { rotate: 9deg; } }
 .stations { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
@@ -166,6 +173,7 @@ img { display: block; }
 .haul .cost { font-size: 18px; }
 .skills > div { padding: 10px 0; border-top: 1px solid var(--edge); }
 .skills dt { display: flex; justify-content: space-between; }
+.skills dt span, .cards b { display: flex; align-items: center; gap: 4px; }
 .skills dt small, .skills dd { color: var(--soft); }
 .skills dd { margin: 2px 0 0; font-size: 14px; }
 .made { text-align: center; padding-top: 20px; }

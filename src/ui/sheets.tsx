@@ -1,20 +1,25 @@
 import { useState } from 'react'
-import { BEATS, HEROES, HERO_IDS, METEOR_NAMES, STAGES, statsAt, type HeroId } from '../rules/content'
+import { BEATS, ELEMENTS, HEROES, HERO_IDS, STAGES, beatenBy, damageTaken, skillElement, statsAt, type HeroId } from '../rules/content'
 import {
-  CHEST, FAST, FUSE, LEVEL, canCraft, canFuse, cancel, chestAt, clock, craft, elementOf, equip, fuse, heroPower, hoursFor, isUnlocked,
-  levelUp, missing, newSave, odds, openChest, perDay, plainest, ready, same, setCleared, slotOf, spares, stockOf, upNext, waiting, whole, type Save, type Slot,
+  CHEST, FAST, FUSE, LEVEL, armorElements, armorWorth, canCraft, canFuse, cancel, chestAt, clock, craft, elementOf, equip, fuse, heroPower, hoursFor, isUnlocked,
+  levelUp, missing, newSave, odds, openChest, perDay, plainest, ready, same, setCleared, spares, stockOf, upNext, waiting, whole, type Save,
 } from '../rules/economy'
-import { GOODS, LINES, PARTS, PART_IDS, QUALITIES, RESOURCES, before, blueprint, canUse, lineOf, pieceName, piecePower, type GearType, type Piece, type Quality } from '../rules/items'
-import { Cost, GOOD_NAMES, GoodIcon, Icon, PartIcon, PieceIcon, art } from './bits'
+import { GOODS, LINES, PARTS, PART_IDS, QUALITIES, RESOURCES, SLOT_NAMES, before, blueprint, canUse, lineOf, pieceName, piecePower, plural, slotOf, trinketOf, type GearType, type Piece, type Quality, type Slot } from '../rules/items'
+import { Cost, ElementIcon, GOOD_NAMES, GoodIcon, Icon, PartIcon, PieceIcon, art } from './bits'
 import { duration, useNow, type SetSave } from './Home'
 
 type P = { save: Save; setSave: SetSave }
 
 const percent = (n: number) => `${Math.round(n * 100)}%`
+/** Small bonuses need the decimal: a third of a set can be under 1%. */
+const fine = (n: number) => `${Math.round(n * 1000) / 10}%`
 function effect(p: Piece) {
-  const e = elementOf(p)
-  return `+${percent(piecePower(p))} stamina and power${e ? ` · 2x damage to ${BEATS[e]}` : ''}`
+  const e = elementOf(p), t = trinketOf(p)
+  if (t) return { mend: `Heals ${fine(t.amount)} of stamina at the start of each turn`, swift: `First turn comes ${percent(t.amount)} sooner`, focus: `Second and third skills are ${fine(t.amount)} stronger` }[t.kind]
+  const extra = !e ? '' : slotOf(p.id) === 'weapon' ? ` · 2x damage to ${BEATS[e]}` : ` · ${percent(1 - damageTaken([e], BEATS[e]))} less from ${BEATS[e]}, more from ${beatenBy(e)}`
+  return `+${fine(piecePower(p))} stamina and power${extra}`
 }
+const slotName = (slot: Slot, h: HeroId) => (slot === 'weapon' ? HEROES[h].weapon : slot)
 
 export function HeroSheet({ save, setSave, hero, setHero }: P & { hero: HeroId; setHero: (h: HeroId) => void }) {
   const [slot, setSlot] = useState<Slot | null>(null)
@@ -23,7 +28,9 @@ export function HeroSheet({ save, setSave, hero, setHero }: P & { hero: HeroId; 
   const options = slot ? [
     ...spares(save).map((p) => ({ p: { id: p.id, q: p.q }, from: null as HeroId | null })),
     ...HERO_IDS.filter((o) => o !== hero && save.heroes[o][slot]).map((o) => ({ p: save.heroes[o][slot]!, from: o as HeroId | null })),
-  ].filter(({ p, from }) => slotOf(p.id) === slot && canUse(hero, p.id) && !same(mine[slot], p) && !(from && stockOf(save, p.id)[p.q])).sort((a, b) => piecePower(b.p) - piecePower(a.p)) : []
+  ].filter(({ p, from }) => slotOf(p.id) === slot && canUse(hero, p.id) && !same(mine[slot], p) && !(from && stockOf(save, p.id)[p.q])).sort((a, b) => (slot === 'weapon' ? piecePower(b.p) - piecePower(a.p) : slot === 'trinket' ? b.p.q - a.p.q : armorWorth(b.p) - armorWorth(a.p))) : []
+  const worn = slot && mine[slot], pieces = armorElements(save, hero)
+  const taken = ELEMENTS.map((e) => ({ e, change: damageTaken(pieces, e) - 1 })).filter((x) => Math.abs(x.change) > 1e-9)
   return (
     <>
       <div className="tabs" role="group" aria-label="Choose a hero">
@@ -33,7 +40,7 @@ export function HeroSheet({ save, setSave, hero, setHero }: P & { hero: HeroId; 
         <img className="px" src={art(`${hero}-portrait.png`)} alt="" />
         <div>
           <h3>{h.name}</h3>
-          <p>{h.role} · Level {mine.level}</p>
+          <p>{h.role}{h.element && ` · ${h.element}`} · Level {mine.level}</p>
           <p className="big">{Math.round(heroPower(save, hero) * 100)} <small>rating</small></p>
           <button className="btn" disabled={save.gold < LEVEL.gold} onClick={() => setSave((s) => levelUp(s, hero))}>
             Level up <Cost icon={<Icon src="gold.png" size={16} />} have={save.gold} need={LEVEL.gold} />
@@ -44,22 +51,24 @@ export function HeroSheet({ save, setSave, hero, setHero }: P & { hero: HeroId; 
         {[['Stamina', Math.round(stats.max)], ['Power', Math.round(stats.pow)], ['Defense', stats.def], ['Speed', stats.spd], ['Crit', percent(stats.crit)]].map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
       </dl>
       <p className="note">Levels and gear raise stamina and power. A crit deals double damage.</p>
-      <div className="slots">
-        {(['weapon', 'armor'] as const).map((sl) => {
-          const p = mine[sl], blank = sl === 'armor' ? 'armor-1' : `${h.weapon}-1`
+      <div className="slots" role="group" aria-label="Gear">
+        {SLOT_NAMES.map((sl) => {
+          const p = mine[sl]
           return (
-            <button key={sl} className={`line ${p ? '' : 'empty'}`} aria-expanded={slot === sl} onClick={() => setSlot(slot === sl ? null : sl)}>
-              <PieceIcon id={p?.id ?? blank} q={p?.q} />
-              <span><b>{p ? pieceName(p) : `Basic ${sl === 'armor' ? 'armor' : h.weapon}`}</b><small>{p ? effect(p) : 'No bonus'}</small></span><u>Change</u>
+            <button key={sl} className={p ? '' : 'empty'} aria-expanded={slot === sl} aria-label={`${slotName(sl, hero)}: ${p ? pieceName(p) : 'empty'}`} onClick={() => setSlot(slot === sl ? null : sl)}>
+              <PieceIcon id={p?.id ?? `${slotName(sl, hero)}-1`} q={p?.q} /><small>{slotName(sl, hero)}</small>
             </button>
           )
         })}
       </div>
+      {taken.length > 0 && <p className="taken">Armor: {taken.map(({ e, change }) => <span key={e}><ElementIcon of={e} size={16} />{percent(Math.abs(change))} {change < 0 ? 'less' : 'more'} damage from {e}</span>)}</p>}
+      {!slot && <p className="note">Tap a slot to see or change what is in it.</p>}
       {slot && (
         <div className="options">
+          {worn && <div className="line"><PieceIcon {...worn} /><span><b>{pieceName(worn)}</b><small>{effect(worn)}</small></span><em>Wearing</em></div>}
           {options.map(({ p, from }) => (
             <button key={`${p.id}${p.q}${from}`} className="line" onClick={() => { setSave((s) => equip(s, hero, p)); setSlot(null) }}>
-              <PieceIcon {...p} /><span><b>{pieceName(p)}</b><small>{from ? `Swap with ${HEROES[from].name}` : effect(p)}</small></span><u>Equip</u>
+              <PieceIcon {...p} /><span><b>{pieceName(p)}</b><small>{effect(p)}{from && ` · Worn by ${HEROES[from].name}`}</small></span><u>{from ? 'Swap' : 'Equip'}</u>
             </button>
           ))}
           {!options.length && <p className="note">Nothing else fits yet. Craft something at the Forge.</p>}
@@ -67,12 +76,15 @@ export function HeroSheet({ save, setSave, hero, setHero }: P & { hero: HeroId; 
       )}
       <h3>Skills</h3>
       <dl className="skills">
-        {h.skills.map((s) => (
-          <div key={s.id}>
-            <dt>{s.id === 'meteor' && element ? METEOR_NAMES[element] : s.name}{s.cooldown > 0 && <small>Every {s.cooldown} turns</small>}</dt>
-            <dd>{s.text}</dd>
-          </div>
-        ))}
+        {h.skills.map((s) => {
+          const el = s.hurts && skillElement(s.id, h.element, element)
+          return (
+            <div key={s.id}>
+              <dt><span>{el && <ElementIcon of={el} size={16} />}{s.name}</span>{s.cooldown > 0 && <small>Every {s.cooldown} turns</small>}</dt>
+              <dd>{s.text}{s.id === 'strike' ? " Uses the weapon's element." : ''}</dd>
+            </div>
+          )
+        })}
         <div><dt>{h.passive.name}<small>Always on</small></dt><dd>{h.passive.text}</dd></div>
       </dl>
     </>
@@ -98,9 +110,9 @@ export function ForgeSheet({ save, setSave, onReveal, line, setLine }: P & { onR
   const [open, setOpen] = useState<{ slot: number; end: number } | null>(null)
   const [chosen, setChosen] = useState<string | null>(null)
   const [picks, setPicks] = useState<Quality[] | null>(null)
-  const line4 = lineOf(line)
+  const blueprints = lineOf(line)
   // Open on the furthest piece that can be made right now.
-  const b = line4.find((x) => x.id === chosen) ?? [...line4].reverse().find((x) => canCraft(save, x)) ?? [...line4].reverse().find((x) => isUnlocked(save, x))!
+  const b = blueprints.find((x) => x.id === chosen) ?? [...blueprints].reverse().find((x) => canCraft(save, x)) ?? [...blueprints].reverse().find((x) => isUnlocked(save, x))!
   const unlocked = isUnlocked(save, b), prev = before(b)
   const queue = upNext(save, now), picked = open && save.slots[open.slot].find((j) => j.end === open.end && j.end > t)
   const pick = (slot: number, end: number) => setOpen(open?.slot === slot && open.end === end ? null : { slot, end })
@@ -153,10 +165,10 @@ export function ForgeSheet({ save, setSave, onReveal, line, setLine }: P & { onR
       )}
 
       <div className="recipes" role="group" aria-label="What to make">
-        {LINES.map((x) => <button key={x} aria-pressed={line === x} onClick={() => { setLine(x); choose(null) }}><b>{x}</b><small>{x === 'armor' ? 'Anyone' : HERO_IDS.filter((h) => HEROES[h].weapon === x).map((h) => HEROES[h].name).join(', ')}</small></button>)}
+        {LINES.map((x) => <button key={x} aria-pressed={line === x} onClick={() => { setLine(x); choose(null) }}><b>{x}</b><small>{HERO_IDS.filter((h) => HEROES[h].weapon === x).map((h) => HEROES[h].name).join(', ') || 'Anyone'}</small></button>)}
       </div>
-      <div className="path" role="group" aria-label="Blueprints">
-        {line4.map((x) => {
+      <div className="path" style={{ gridTemplateColumns: `repeat(${blueprints.length}, 1fr)` }} role="group" aria-label="Blueprints">
+        {blueprints.map((x) => {
           const ok = isUnlocked(save, x), before1 = before(x)
           return (
             <button key={x.id} className={ok ? '' : 'locked'} aria-pressed={x === b} aria-label={x.name} onClick={() => choose(x.id)}>
@@ -170,7 +182,7 @@ export function ForgeSheet({ save, setSave, onReveal, line, setLine }: P & { onR
       <div className="plan">
         <header><h3>{b.name}</h3><span>{duration(hoursFor(save, b))}</span></header>
         <p>Common: {effect({ id: b.id, q: 0 })}</p>
-        {!unlocked ? <p className="note">Make {b.after! - (save.crafted[prev!.id] ?? 0)} more {prev!.name}{b.after! - (save.crafted[prev!.id] ?? 0) === 1 ? '' : 's'} to unlock this.</p> : (
+        {!unlocked ? <p className="note">Make {b.after! - (save.crafted[prev!.id] ?? 0)} more {b.after! - (save.crafted[prev!.id] ?? 0) === 1 ? prev!.name : plural(prev!.name)} to unlock this.</p> : (
           <>
             <div className="needs">
               {b.uses && Array.from({ length: b.uses.n }, (_, i) => (
@@ -268,7 +280,7 @@ export function SettingsSheet({ save, setSave, onReset }: P & { onReset: () => v
             <button className="btn alt" onClick={() => setSave((s) => ({ ...s, skipped: s.skipped + 12 }))}>Skip 12 hours</button>
             <button className="btn alt" onClick={() => setSave((s) => setCleared(s, STAGES.length, Date.now()))}>Open all stages</button>
             <button className="btn alt" onClick={() => setSave((s) => ({ ...s, skipped: s.skipped + 1 }))}>Skip 1 hour</button>
-            <button className="btn alt" onClick={() => setSave((s) => ({ ...s, gold: s.gold + 500, bag: { iron: s.bag.iron + 200, wood: s.bag.wood + 200, cloth: s.bag.cloth + 200 }, parts: { fire: s.parts.fire + 10, earth: s.parts.earth + 10, silk: s.parts.silk + 10, heartwood: s.parts.heartwood + 10 } }))}>Add resources</button>
+            <button className="btn alt" onClick={() => setSave((s) => ({ ...s, gold: s.gold + 500, bag: { iron: s.bag.iron + 200, wood: s.bag.wood + 200, cloth: s.bag.cloth + 200 }, parts: { fire: s.parts.fire + 10, water: s.parts.water + 10, silk: s.parts.silk + 10, heartwood: s.parts.heartwood + 10 } }))}>Add resources</button>
             <button className="btn alt" onClick={() => setSave((s) => ({ ...s, powerOverride: o ? null : 1 }))}>{o ? 'Use real rating' : 'Set rating'}</button>
           </div>
           {o && <label className="slider">Team rating {Math.round(o * 100)}<input type="range" min="50" max="220" value={Math.round(o * 100)} onChange={(e) => { const v = +e.target.value / 100; setSave((s) => ({ ...s, powerOverride: v })) }} /></label>}

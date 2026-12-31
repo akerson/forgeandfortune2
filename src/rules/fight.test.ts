@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error untyped reference script
 import { fight as paperFight } from '../../balance/ch2.mjs'
-import { HEROES, STAGES, type Element, type HeroId } from './content'
+import { HEROES, STAGES, beatenBy, damageTaken, type Element, type HeroId } from './content'
 import { act, advance, autoChoice, createFight, enemyHealthLeft, unit, upcoming, type Fight, type HeroSetup } from './fight'
 
 type Weapons = Partial<Record<HeroId, Element>>
 const team = (power: number, weapons: Weapons = {}) =>
-  Object.fromEntries((['beorn', 'troy', 'revere', 'zoe'] as const).map((id) => [id, { power, weapon: weapons[id] ?? null, armor: null }])) as Record<HeroId, HeroSetup>
+  Object.fromEntries((['beorn', 'troy', 'revere', 'zoe'] as const).map((id) => [id, { power, weapon: weapons[id] ?? null, armor: [] }])) as Record<HeroId, HeroSetup>
+/** The paper fights are from before heroes had their own element. */
+const paperTeam = (power: number, weapons: Weapons) => { const t = team(power, weapons); for (const h of Object.values(t)) h.own = null; return t }
 const play = (f: Fight, focus?: string) => { while (!f.result) { if (f.waiting) act(f, autoChoice(f, focus)); else advance(f) } return f }
 
 const toTurn = (f: Fight, id: HeroId) => { while (f.waiting !== id) { if (f.waiting) act(f, { skill: 'strike' }); else advance(f) } return f }
@@ -17,7 +19,7 @@ describe('matches the paper fights', () => {
     for (const w of [{}, { revere: 'Fire' }, { revere: 'Fire', zoe: 'Fire' }] as Weapons[])
       for (let p = 60; p <= 220; p += 4) {
         const focus = stage.enemies.at(-1)!.id
-        const mine = play(createFight(stage, team(p / 100, w)), focus)
+        const mine = play(createFight(stage, paperTeam(p / 100, w)), focus)
         const ref = paperFight(paper, { power: p / 100, w: { Revere: w.revere, Zoe: w.zoe }, auto: 1, focus, r0: stage.enrage.calm, gr: stage.enrage.growth })
         expect({ p, win: mine.result === 'win', turns: mine.turns, alive: mine.heroes.filter((h) => h.hp > 0).length }).toEqual({ p, win: ref.win, turns: ref.turns, alive: ref.alive })
       }
@@ -25,7 +27,7 @@ describe('matches the paper fights', () => {
 })
 
 it('auto wins at the power shown to players', () => {
-  for (const s of STAGES) expect(play(createFight(s, team(s.need.auto / 100 + 0.02, { revere: 'Fire' }))).result, s.name).toBe('win')
+  for (const s of STAGES) expect(play(createFight(s, team(s.need.auto / 100 + 0.02, { revere: beatenBy(s.enemies.at(-1)!.element) }))).result, s.name).toBe('win')
 })
 
 describe('crits', () => {
@@ -40,6 +42,54 @@ describe('crits', () => {
   it('land about as often as the hero says', () => { for (const id of ['revere', 'zoe'] as const) expect(Math.abs(hits(id, 1) - HEROES[id].crit)).toBeLessThan(0.06) })
   it('are off without a seed', () => expect(hits('zoe', null)).toBe(0))
   it('replay the same way from the same seed', () => expect(play(createFight(STAGES[1], team(1.1), 5))).toEqual(play(createFight(STAGES[1], team(1.1), 5))))
+})
+
+describe('elements', () => {
+  const dealt = (id: HeroId, skill: 'strike' | 'doubleTap' | 'meteor', weapon?: Element, own?: Element | null) => {
+    const t = team(1, weapon ? { [id]: weapon } : {})
+    if (own !== undefined) t[id].own = own
+    return act(toTurn(createFight(STAGES[4], t), id), { skill }).find((e) => e.type === 'hit')!.amount
+  }
+  it("a hero's own element covers the second and third skills, never the first", () => {
+    expect(dealt('zoe', 'meteor')).toBeCloseTo(dealt('zoe', 'meteor', undefined, null) * 2)
+    expect(dealt('zoe', 'strike')).toBeCloseTo(dealt('zoe', 'strike', undefined, null))
+    expect(dealt('zoe', 'strike', 'Fire')).toBeCloseTo(dealt('zoe', 'strike') * 2)
+    expect(dealt('zoe', 'meteor', 'Water')).toBeCloseTo(dealt('zoe', 'meteor'))
+  })
+  it('heroes without one use the weapon for every skill', () => {
+    expect(dealt('revere', 'doubleTap', 'Fire')).toBeCloseTo(dealt('revere', 'doubleTap') * 2)
+  })
+  it('a full armor set halves the right element and adds half to the wrong one', () => {
+    const fire: Element[] = ['Fire', 'Fire', 'Fire']
+    expect([damageTaken(fire, 'Nature'), damageTaken(fire, 'Water'), damageTaken(fire, 'Fire')].map((n) => +n.toFixed(6))).toEqual([0.5, 1.5, 1])
+    expect(damageTaken(['Fire', 'Water'], 'Nature')).toBeCloseTo(1)
+  })
+  it('armor changes what a hero takes in a fight', () => {
+    const taken = (armor: Element[]) => {
+      const t = team(1); t.beorn.armor = armor
+      const f = createFight(STAGES[4], t)
+      for (;;) { const ev = f.waiting ? act(f, { skill: 'strike' }) : advance(f), h = ev.find((e) => e.type === 'hit' && e.dst === 'beorn'); if (h?.type === 'hit') return h.amount }
+    }
+    expect(taken(['Fire', 'Fire', 'Fire'])).toBeCloseTo(taken([]) / 2)
+    expect(taken(['Water', 'Water', 'Water'])).toBeCloseTo(taken([]) * 1.5)
+  })
+})
+
+describe('trinkets', () => {
+  const wearing = (id: HeroId, trinket: HeroSetup['trinket']) => { const t = team(1); t[id].trinket = trinket; return createFight(STAGES[4], t) }
+  it('mend heals at the start of a turn', () => {
+    const f = wearing('troy', { kind: 'mend', amount: 0.05 }), troy = unit(f, 'troy')
+    troy.hp = 100
+    toTurn(f, 'troy')
+    expect(troy.hp).toBeCloseTo(100 + troy.max * 0.05)
+  })
+  it('swift brings the first turn forward', () => expect(upcoming(wearing('beorn', { kind: 'swift', amount: 0.5 }), 1)).toEqual(['beorn']))
+  it('focus strengthens every skill but the first', () => {
+    const amount = (f: Fight, skill: 'strike' | 'doubleTap') => act(toTurn(f, 'revere'), { skill }).find((e) => e.type === 'hit')!.amount
+    const with_ = () => wearing('revere', { kind: 'focus', amount: 0.1 }), without = () => wearing('revere', null)
+    expect(amount(with_(), 'doubleTap')).toBeCloseTo(amount(without(), 'doubleTap') * 1.1)
+    expect(amount(with_(), 'strike')).toBeCloseTo(amount(without(), 'strike'))
+  })
 })
 
 describe('rules', () => {

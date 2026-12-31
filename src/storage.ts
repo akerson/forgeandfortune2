@@ -1,14 +1,16 @@
 import { newSave, upgrade, type Save } from './rules/economy'
 
-// Older saves stay untouched under their own keys. The one from before the chest carries over.
-const KEY = 'ff2-save-3', BEFORE_CHEST = 'ff2-save-2'
+// Older saves stay untouched under their own keys. The newest one carries over.
+const KEY = 'ff2-save-5', OLDER = [['ff2-save-4', 4], ['ff2-save-3', 3], ['ff2-save-2', 2]] as const
 
 export function load(): Save {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Save | null
-    if (s?.version === 3) return s
-    const old = JSON.parse(localStorage.getItem(BEFORE_CHEST) ?? 'null')
-    if (old?.version === 2) return upgrade(old)
+    if (s?.version === 5) return s
+    for (const [key, version] of OLDER) {
+      const old = JSON.parse(localStorage.getItem(key) ?? 'null')
+      if (old?.version === version) return upgrade(old)
+    }
   } catch { /* unreadable save: start again */ }
   return newSave(Date.now())
 }

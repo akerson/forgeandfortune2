@@ -1,11 +1,17 @@
 // The fight rules, with no interface code. Same team, choices and seed: same fight.
-import { BEATS, HEROES, HERO_IDS, statsAt, type Element, type EnemyAct, type HeroId, type Skill, type SkillId, type Stage } from './content'
+import { BEATS, HEROES, HERO_IDS, damageTaken, skillElement, statsAt, type Element, type EnemyAct, type HeroId, type Skill, type SkillId, type Stage } from './content'
+import type { Trinket } from './items'
 import { random } from './random'
 
 export type Unit = {
   id: string; name: string; side: 'hero' | 'enemy'; art: string; size: number
   max: number; hp: number; def: number; pow: number; spd: number; crit: number
-  weapon: Element | null; armor: Element | null
+  weapon: Element | null
+  /** The element of a hero's own skills. */
+  own: Element | null
+  /** One for each armor piece with an element. An enemy has just its own element. */
+  armor: Element[]
+  trinket: Trinket | null
   /** Fills to 100, then the unit acts. */
   gauge: number
   turns: number
@@ -34,7 +40,8 @@ export type Fight = {
   seed: number | null
 }
 
-export type HeroSetup = { power: number; weapon: Element | null; armor: Element | null }
+/** `own` replaces the hero's usual element, for comparing rules. */
+export type HeroSetup = { power: number; weapon: Element | null; armor: Element[]; trinket?: Trinket | null; own?: Element | null }
 export type Choice = { skill: SkillId; target?: string }
 
 const MAX_TURNS = 300
@@ -50,10 +57,11 @@ export function createFight(stage: Stage, team: Record<HeroId, HeroSetup>, seed:
   return {
     heroes: HERO_IDS.map((id) => {
       const t = team[id], stats = statsAt(id, t.power)
-      return { ...blank, id, name: HEROES[id].name, side: 'hero', art: id, size: 1, ...stats, hp: stats.max, weapon: t.weapon, armor: t.armor, ready: {}, acts: [] }
+      return { ...blank, id, name: HEROES[id].name, side: 'hero', art: id, size: 1, ...stats, hp: stats.max, weapon: t.weapon, armor: t.armor,
+        own: t.own === undefined ? HEROES[id].element : t.own, trinket: t.trinket ?? null, gauge: t.trinket?.kind === 'swift' ? 100 * t.trinket.amount : 0, ready: {}, acts: [] }
     }),
     enemies: stage.enemies.map((e) => ({
-      ...blank, id: e.id, name: e.name, side: 'enemy', art: e.art, size: e.size ?? 1, max: e.hp, hp: e.hp, def: e.def, pow: e.pow, spd: e.spd, crit: 0, weapon: e.element, armor: e.element, ready: {}, acts: e.acts,
+      ...blank, id: e.id, name: e.name, side: 'enemy', art: e.art, size: e.size ?? 1, max: e.hp, hp: e.hp, def: e.def, pow: e.pow, spd: e.spd, crit: 0, weapon: e.element, own: null, armor: [e.element], trinket: null, ready: {}, acts: e.acts,
     })),
     time: 0, turns: 0, waiting: null, result: null, enrage: stage.enrage, seed,
   }
@@ -96,12 +104,16 @@ function heal(u: Unit, amount: number, ev: FightEvent[]) {
   if (u.hp - before >= 1) ev.push({ type: 'heal', dst: u.id, amount: u.hp - before })
 }
 
-function hit(f: Fight, src: Unit, dst: Unit | undefined, mult: number, ev: FightEvent[], counter = false) {
+/** How much stronger a trinket makes a hero's second and third skills. */
+const focus = (u: Unit) => (u.trinket?.kind === 'focus' ? 1 + u.trinket.amount : 1)
+const elementFor = (u: Unit, skill: SkillId) => skillElement(skill, u.own, u.weapon)
+
+function hit(f: Fight, src: Unit, dst: Unit | undefined, mult: number, ev: FightEvent[], element = src.weapon, counter = false) {
   if (!dst || !alive(dst) || !alive(src)) return
-  const weak = !!src.weapon && BEATS[src.weapon] === dst.armor
+  const weak = !!element && dst.side === 'enemy' && BEATS[element] === dst.armor[0]
   let dmg = (src.pow * mult * (weak ? 2 : 1) * 100) / (100 + dst.def)
   let crit = false
-  if (src.side === 'enemy') dmg *= rage(f)
+  if (src.side === 'enemy') dmg *= rage(f) * damageTaken(dst.armor, element)
   if (src.id === 'zoe' && dst.sear > 0) dmg *= 1.15
   if (f.seed !== null && src.crit) { const [r, next] = random(f.seed); f.seed = next; crit = r < src.crit }
   if (src.id === 'revere' && ++src.hits % 7 === 0) crit = true
@@ -122,7 +134,7 @@ function hit(f: Fight, src: Unit, dst: Unit | undefined, mult: number, ev: Fight
     lose(beorn, shared, ev)
   }
   lose(dst, dmg, ev)
-  if (riposte) hit(f, beorn, src, 2, ev, true)
+  if (riposte) hit(f, beorn, src, 2 * focus(beorn), ev, elementFor(beorn, 'riposte'), true)
 }
 
 function settle(f: Fight) {
@@ -145,13 +157,14 @@ export function advance(f: Fight): FightEvent[] {
   f.turns++
 
   if (u.side === 'hero') {
-    if (u.regen > 0) { u.regen--; heal(u, unit(f, 'troy').pow * 0.35, ev) }
+    if (u.trinket?.kind === 'mend') heal(u, u.max * u.trinket.amount, ev)
+    if (u.regen > 0) { const troy = unit(f, 'troy'); u.regen--; heal(u, troy.pow * 0.35 * focus(troy), ev) }
     if (u.wilt > 0) u.wilt--
     if (u.id === 'beorn') u.protecting = false
     if (u.charging) {
       u.charging = false
       ev.push({ type: 'act', src: u.id, label: 'Apocalypse' })
-      hit(f, u, defender(f.enemies), 5, ev)
+      hit(f, u, defender(f.enemies), 5 * focus(u), ev, elementFor(u, 'apocalypse'))
       settle(f)
     } else f.waiting = u.id as HeroId
     return ev
@@ -159,7 +172,7 @@ export function advance(f: Fight): FightEvent[] {
 
   if (u.sear > 0) {
     u.sear--
-    const burn = unit(f, 'zoe').pow * 0.25
+    const zoe = unit(f, 'zoe'), burn = zoe.pow * 0.25 * focus(zoe)
     ev.push({ type: 'hit', src: 'zoe', dst: u.id, amount: burn, weak: false, crit: false })
     lose(u, burn, ev)
   }
@@ -214,7 +227,7 @@ export function act(f: Fight, choice: Choice): FightEvent[] {
 
   if (skill.cooldown) u.ready[skill.id] = u.turns + skill.cooldown
   const ev: FightEvent[] = [{ type: 'act', src: u.id, label: skill.name }]
-  const foe = () => defender(f.enemies)
+  const foe = () => defender(f.enemies), el = elementFor(u, skill.id), more = focus(u)
   switch (skill.id) {
     case 'strike':
       hit(f, u, foe(), 1, ev)
@@ -222,16 +235,16 @@ export function act(f: Fight, choice: Choice): FightEvent[] {
       break
     case 'riposte': u.riposte = true; break
     case 'protect': u.protecting = true; break
-    case 'restore': heal(target!, u.pow * 2, ev); break
+    case 'restore': heal(target!, u.pow * 2 * more, ev); break
     case 'rejuvenate':
-      for (const h of f.heroes.filter(alive)) { heal(h, u.pow * 0.75, ev); h.regen = 2 }
+      for (const h of f.heroes.filter(alive)) { heal(h, u.pow * 0.75 * more, ev); h.regen = 2 }
       break
     case 'meteor':
-      for (const e of f.enemies.filter(alive)) { hit(f, u, e, 0.75, ev); if (alive(e)) e.sear = 3 }
+      for (const e of f.enemies.filter(alive)) { hit(f, u, e, 0.75 * more, ev, el); if (alive(e)) e.sear = 3 }
       break
     case 'apocalypse': u.charging = true; break
-    case 'doubleTap': hit(f, u, foe(), 1, ev); hit(f, u, foe(), 1, ev); break
-    case 'coldCuts': hit(f, u, target, target!.sear > 0 ? 3 : 1.5, ev)
+    case 'doubleTap': hit(f, u, foe(), more, ev, el); hit(f, u, foe(), more, ev, el); break
+    case 'coldCuts': hit(f, u, target, (target!.sear > 0 ? 3 : 1.5) * more, ev, el)
   }
   settle(f)
   return ev

@@ -37,18 +37,31 @@ resources, set power) show in development, or on a built page with `?test` on th
 - Each stage can be retried until it is won, then never fought again. A win pays nothing by itself; it makes the chest
   fill faster for good. Hours already in the chest keep the old rate.
 
+## Elements and gear
+
+- Water beats Fire, Fire beats Nature, and Nature beats Water. The right element deals double damage.
+- A hero's first skill uses their weapon's element. The other two use the hero's own element, or the weapon's if the hero
+  has none. Zoe is Fire; Beorn, Troy and Revere have none.
+- Heroes wear a weapon, head, chest, boots and a trinket. Each armor piece with an element takes a sixth off damage from
+  the element it beats, and adds a sixth to damage from the element that beats it. A full set is half less or half more.
+  Pieces add up, so nobody becomes immune. Silk and Bark have no element, but give more stamina and power.
+- Trinkets have no element: Mending heals each turn, Swift brings the first turn forward, and Focus strengthens the
+  second and third skills.
+- Older saves turn each suit of armor into a cap, vest and boots that together give the same power.
+
 ## Hero stats
 
 Each hero has stamina, power, defense, speed and crit, set in `content.ts`. Levels and gear raise stamina and power only.
 Their combined size is shown as **Rating**, where 100 is a brand new hero. Heroes' hits can crit for double damage;
-enemies' hits, burns and heals cannot. The fight tests against `balance/` run with crits off.
+enemies' hits, burns and heals cannot. The fight tests against `balance/` run with crits off and without Zoe's own element,
+since the paper fights came before both.
 
 ## Placeholder numbers
 
 All costs, times, odds, crit chances and gear bonuses were picked as starting points. They are in `items.ts`, `economy.ts` and `content.ts`.
-In the simulation on auto, twice a day is about 4% behind the power of hourly visits after 10 days and 2% after 20. Once a
-day is about 6% and 3% behind. Both usually beat the boss around day 5, and hourly visits around day 3.
+In the simulation on auto, visiting once a day, twice a day or hourly all give about the same power after 10 and 20 days,
+and usually beat the boss around day 3 or 4.
 
 ## Not in yet
 
-Workers, daily orders, armor elements, trinkets, hero ranks, summons, the recruiter and the scripted tutorial.
+Workers, daily orders, Nature gear, hero ranks, summons, the recruiter and the scripted tutorial.
