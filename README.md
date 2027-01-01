@@ -21,7 +21,11 @@ resources, set power) show in development, or on a built page with `?test` on th
 - `src/rules/items.ts`: blueprints, costs, times, qualities, and what each stage adds to the chest
 - `src/rules/economy.ts`: the chest, craft queue, fusing, gear, levels, stage wins, and the "Next up" hint
 - `src/rules/pacing.test.ts`: a simulated player, comparing one visit a day, two, and hourly
-- `src/ui/Home.tsx`: the one-screen menu; `sheets.tsx` holds the panels that open over it, `Reveal.tsx` the finished-piece reveal
+- `src/ui/Home.tsx`: the home screen, top bar and bottom menu, which the other screens open inside
+- `src/ui/Heroes.tsx`, `Forge.tsx`, `Settings.tsx`: one screen each; `Stash.tsx` holds the chest, fuse and gear screens
+- `src/ui/Gateway.tsx`: the stone gateway on the home screen, with a view for each stage
+- `src/ui/Reveal.tsx`: finished pieces, shown one at a time
+- `src/ui/bits.tsx` and `icons.tsx`: shared tiles and panels, and the drawn icons, battlefield, forge and anvil
 - `src/ui/FightScreen.tsx`: the fight and its result
 
 ## How crafting works

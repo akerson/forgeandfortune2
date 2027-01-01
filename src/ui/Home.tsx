@@ -1,21 +1,26 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
-import { HEROES, HERO_IDS, STAGES, type HeroId } from '../rules/content'
-import { CHEST, LEVEL, canFuse, chestAt, clock, collect, elementOf, heroPower, nextGoal, ready, spares, teamPower, upgradeFor, waiting, type Save } from '../rules/economy'
-import { GAINS, RESOURCES, type Blueprint, type GearType, type Piece } from '../rules/items'
-import { Badge, ElementIcon, Gains, Icon, PieceIcon, art } from './bits'
+import { useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import { STAGES, type HeroId } from '../rules/content'
+import { CHEST, LEVEL, canFuse, chestAt, clock, collect, equip, nextGoal, ready, spares, teamPower, upgradeFor, waiting, type Save } from '../rules/economy'
+import { piecePower, slotOf, type Blueprint, type GearType, type Piece, type Slot } from '../rules/items'
+import { Dot, ElementIcon, GOOD_NAMES, GoodArt, Sprite, brief, duration, useNow, vars } from './bits'
+import { ForgeScreen } from './Forge'
+import { Gateway } from './Gateway'
+import { HeroScreen } from './Heroes'
+import { AnvilIcon, Arrow, Bag, Chest, Cog, Crystals, Helm, Motes, Scroll, Swords, TINTS } from './icons'
 import { Reveal } from './Reveal'
-import { ChestSheet, ForgeSheet, FuseSheet, GearSheet, HeroSheet, SettingsSheet } from './sheets'
+import { ChestScreen, FuseScreen, GearScreen } from './Stash'
+import { SettingsScreen } from './Settings'
 
+/** Every screen but the home screen, which is null. */
 export type Tab = 'chest' | 'heroes' | 'forge' | 'fuse' | 'gear' | 'settings'
 export type SetSave = Dispatch<SetStateAction<Save>>
+/** A piece that was just put on, so its slot can show it. */
+export type Fresh = { slot: Slot; gain: number; n: number } | null
 
-const TITLES: Record<Tab, string> = { chest: 'Chest', heroes: 'Heroes', forge: 'Forge', fuse: 'Fuse', gear: 'Gear and parts', settings: 'Settings' }
-
-export function useNow(ms: number) {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(t) }, [ms])
-  return now
-}
+// Where each enemy stands in the gateway, front one first, and how wide it is drawn. Both are percentages.
+// LIFT is how far up from the bottom each one stands, so they do not line up.
+const SPOTS = [[24, 50], [10, 36, 60], [17, 42], [14, 40], [14]], LIFT = [13, 9, 11]
+const WIDTHS: Record<string, number> = { ooze: 25, bee: 31, minimush: 27, spider: 42, scout: 33, oak: 50 }
 
 type Props = { save: Save; setSave: SetSave; stage: number; setStage: (n: number) => void; tab: Tab | null; setTab: (t: Tab | null) => void; onBattle: () => void }
 
@@ -24,18 +29,20 @@ export function Home({ save, setSave, stage: index, setStage, tab, setTab, onBat
   const [hero, setHero] = useState<HeroId>('revere')
   const [line, setLine] = useState<GearType>('knife')
   const [reveal, setReveal] = useState<{ got: Piece[]; unlocked: Blueprint[] } | null>(null)
-  const stage = STAGES[index], locked = index > save.cleared, beaten = index < save.cleared
+  const [fresh, setFresh] = useState<Fresh>(null)
+  const [toast, setToast] = useState<{ text: string; n: number } | null>(null)
   const current = Math.min(save.cleared, STAGES.length - 1)
   const { hours } = chestAt(save, now), done = ready(save, now).reduce((a, b) => a + b, 0)
-  const working = save.slots.map((_, i) => waiting(save, i, now)[0]).filter(Boolean).sort((a, b) => a.end - b.end), next = working[0]
-  const goal = nextGoal(save, now, current)
-  const rating = Math.round(teamPower(save) * 100)
+  const working = save.slots.map((_, i) => waiting(save, i, now)[0]).filter(Boolean).sort((a, b) => a.end - b.end)
 
+  const say = (text: string) => setToast({ text, n: Date.now() })
+  const go = (t: Tab | null) => { setFresh(null); setToast(null); setTab(t) }
+  useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t) } }, [toast])
   useEffect(() => {
-    const close = (e: KeyboardEvent) => { if (e.key === 'Escape') setTab(null) }
+    const close = (e: KeyboardEvent) => { if (e.key === 'Escape' && !reveal) go(null) }
     addEventListener('keydown', close)
     return () => removeEventListener('keydown', close)
-  }, [setTab])
+  }, [reveal])
 
   const open = () => {
     const r = collect(save, Date.now())
@@ -43,143 +50,109 @@ export function Home({ save, setSave, stage: index, setStage, tab, setTab, onBat
     setSave(r.save)
     setReveal({ got: r.got, unlocked: r.unlocked })
   }
-  const toggle = (t: Tab) => setTab(tab === t ? null : t)
-  const showHero = (h: HeroId) => { setHero(h); setTab('heroes') }
+  /** Puts a piece on a hero and shows it landing. */
+  const give = (h: HeroId, p: Piece) => {
+    const slot = slotOf(p.id), gain = piecePower(p) - piecePower(save.heroes[h][slot])
+    setSave((s) => equip(s, h, p))
+    setHero(h)
+    setFresh({ slot, gain, n: Date.now() })
+    setToast(null)
+    setTab('heroes')
+  }
+  const follow = () => {
+    const goal = nextGoal(save, now, current)
+    // The hint is about the newest stage, so show that one.
+    if (goal.go === 'battle') { setStage(current); say(goal.text); return }
+    if (goal.go === 'forge' && done) return open()
+    if (goal.hero) setHero(goal.hero)
+    if (goal.line) setLine(goal.line)
+    go(goal.go)
+    say(goal.text)
+  }
 
-  const badges = {
+  const badges: Partial<Record<Tab, boolean>> = {
     heroes: save.gold >= LEVEL.gold || spares(save).some((p) => upgradeFor(save, p)),
     forge: done > 0 || working.length < save.slots.length,
     fuse: spares(save).some((p) => canFuse(save, p)),
   }
-  const follow = () => {
-    // The hint is about the newest stage, so go there first if another one is showing.
-    if (goal.go === 'battle') return index === current ? onBattle() : setStage(current)
-    if (goal.go === 'forge' && done) return open()
-    if (goal.hero) setHero(goal.hero)
-    if (goal.line) setLine(goal.line)
-    setTab(goal.go)
-  }
-  const nav = (t: Tab, label: string, icon: string) => (
-    <button className="nav" aria-pressed={tab === t} onClick={() => toggle(t)}>
-      <Icon src={icon} size={40} /><span>{label}</span>
-      <Badge show={t in badges && badges[t as keyof typeof badges]} />
+  const nav = (t: Tab | null, label: string, icon: ReactNode) => (
+    <button aria-current={tab === t ? 'page' : undefined} onClick={() => go(t)}>
+      <i>{icon}</i>{label}<Dot show={tab !== t && !!t && !!badges[t]} />
     </button>
   )
+  const tint = { chest: '#7a45d6', heroes: `var(--${hero})`, forge: '#4a2236', fuse: '#3d4aa8', gear: '#2f7f86', settings: '#33407a' }
 
   return (
-    <div className="home">
-      <header className="top">
-        <button className="pills" onClick={() => toggle('forge')} aria-label="Your resources">
-          {RESOURCES.map((r) => <span className="pill" key={r}><Icon src={`${r}.svg`} />{save.bag[r]}</span>)}
-          <span className="pill"><Icon src="gold.png" />{save.gold}</span>
-        </button>
-        <button className="cog" onClick={() => toggle('settings')} aria-label="Settings" aria-pressed={tab === 'settings'}>
-          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M10 2h4v3l2 1 2.500-1.800 2.300 3.300L18.500 9.500v3l2.300 2L18.500 18 16 17l-2 1v4h-4v-4l-2-1-2.500 1-2.300-3.500 2.300-2v-3L3.200 7.500l2.300-3.300L8 6l2-1z" /><circle cx="12" cy="11.500" r="3" fill="#0b2231" /></svg>
-        </button>
-      </header>
-
-      <main className="scene" inert={tab !== null}>
-        <div className="title">
-          <button className="arrow" disabled={index === 0} onClick={() => setStage(index - 1)} aria-label="Previous stage">◀</button>
-          <div>
-            <p>Chapter 1 · {stage.label}</p>
-            <h1>{stage.name}</h1>
-          </div>
-          <button className="arrow" disabled={index === STAGES.length - 1} onClick={() => setStage(index + 1)} aria-label="Next stage">▶</button>
-        </div>
-        <ol className="track" aria-label={`${save.cleared} of ${STAGES.length} fights won`}>
-          {STAGES.map((s, i) => <li key={s.id} className={`${i < save.cleared ? 'won' : ''} ${i === index ? 'here' : ''} ${s.boss ? 'boss' : ''}`} />)}
-        </ol>
-        <p className="drops">{stage.boss ? (beaten ? 'Beaten. Everything in your chest fills faster.' : 'Win to fill everything in your chest faster') : <>{beaten ? 'Beaten. Your chest gains' : 'Win to add'} <Gains goods={GAINS[stage.id]} /> a day</>}</p>
-
-        <div className={`foes n${stage.enemies.length} ${locked ? 'locked' : ''}`}>
-          {stage.enemies.map((e) => (
-            <figure key={e.id}>
-              <Sprite name={e.art} size={(e.art === 'oak' ? 156 : 112) * (e.size ?? 1)} tint={e.art === 'ooze' && e.element === 'Water'} />
-              <figcaption><ElementIcon of={e.element} size={18} />{e.name}</figcaption>
-            </figure>
+    <div className="full">
+      <div className={`scr ${tab ?? 'home'}`} style={vars({ '--h': tab ? tint[tab] : TINTS[index] })} inert={!!reveal}>
+        <Motes />
+        <header className="top">
+          {([['gold', save.gold], ['fire', save.parts.fire], ['water', save.parts.water]] as const).map(([g, n]) => (
+            <span className="pill" key={g} role="img" aria-label={`${n} ${GOOD_NAMES[g]}`}><GoodArt of={g} />{brief(n)}</span>
           ))}
-        </div>
+          <button className="cog" onClick={() => go(tab === 'settings' ? null : 'settings')} aria-label="Settings" aria-pressed={tab === 'settings'}><Cog /></button>
+        </header>
 
-        <div className="team">
-          {HERO_IDS.map((h) => {
-            const el = HEROES[h].element ?? elementOf(save.heroes[h].weapon)
-            return (
-              <button key={h} onClick={() => showHero(h)} aria-label={`${HEROES[h].name}, rating ${Math.round(heroPower(save, h) * 100)}`}>
-                <Sprite name={h} size={88} />
-                <span className="tag">{el && <ElementIcon of={el} size={16} />}{Math.round(heroPower(save, h) * 100)}</span>
+        {!tab && <Stage save={save} index={index} setStage={setStage} onBattle={onBattle} rails={
+          <>
+            <div className="rail left">
+              <button onClick={() => go('chest')}>
+                <i><Chest /></i>Chest<small>{hours >= CHEST.cap ? 'Full' : `${Math.floor(hours)}h of ${CHEST.cap}h`}</small><Dot show={hours >= CHEST.nudge} />
               </button>
-            )
-          })}
-        </div>
-      </main>
-
-      <section className="dock" inert={tab !== null}>
-        <button className="goal" onClick={follow}><b>Next up</b><span>{goal.text}</span></button>
-        <div className="row">
-          <button className="chest" onClick={() => toggle('chest')}>
-            <Icon src="chest.svg" size={44} />
-            <span>
-              <b>Chest</b>
-              <small>{hours >= CHEST.cap ? 'Full' : `${Math.floor(hours)}h of ${CHEST.cap}h`}</small>
-              <i className="bar"><i style={{ width: `${(hours / CHEST.cap) * 100}%` }} /></i>
-            </span>
-            <Badge show={hours >= CHEST.nudge} />
-          </button>
-          <button className="chest" onClick={() => (done ? open() : toggle('forge'))}>
-            {done ? <span className="parcel">?</span> : next ? <PieceIcon id={next.id} /> : <Icon src="forge.png" size={44} />}
-            <span>
-              <b>{done ? 'Reveal' : 'Forge'}</b>
-              <small>{done ? `${done} finished` : next ? duration((next.end - clock(save, now)) / 3_600_000) : 'Nothing on'}</small>
-              <i className="bar"><i style={{ width: done ? '100%' : next ? `${(1 - (next.end - clock(save, now)) / (next.hours * 3_600_000)) * 100}%` : 0 }} /></i>
-            </span>
-            <Badge show={done > 0} />
-          </button>
-        </div>
-        <button className="cta" disabled={locked || beaten} onClick={onBattle}>
-          <em>{locked ? `Win stage ${index} first` : beaten ? 'Each stage is won once' : `Rating ${rating} · auto needs about ${stage.need.auto}`}</em>
-          {locked ? 'Locked' : beaten ? 'Beaten' : 'Battle'}
-        </button>
-      </section>
-
-      {tab && (
-        <>
-          <button className="shade" onClick={() => setTab(null)} aria-label="Close" tabIndex={-1} />
-          <section className="sheet" role="dialog" aria-label={TITLES[tab]}>
-            <div className="sheet-head"><h2>{TITLES[tab]}</h2><button onClick={() => setTab(null)} aria-label="Close">✕</button></div>
-            <div className="sheet-body" key={tab}>
-              {tab === 'chest' && <ChestSheet save={save} setSave={setSave} />}
-              {tab === 'heroes' && <HeroSheet save={save} setSave={setSave} hero={hero} setHero={setHero} />}
-              {tab === 'forge' && <ForgeSheet save={save} setSave={setSave} onReveal={open} line={line} setLine={setLine} />}
-              {tab === 'fuse' && <FuseSheet save={save} setSave={setSave} />}
-              {tab === 'gear' && <GearSheet save={save} setSave={setSave} onHero={showHero} />}
-              {tab === 'settings' && <SettingsSheet save={save} setSave={setSave} onReset={() => { setStage(0); setTab(null) }} />}
+              <button onClick={() => (done ? open() : go('forge'))}>
+                <i><AnvilIcon /></i>Forge<small>{done ? `${done} ready` : working[0] ? duration((working[0].end - clock(save, now)) / 3_600_000) : 'Empty'}</small><Dot show={done > 0} />
+              </button>
             </div>
-          </section>
-        </>
-      )}
-      {reveal && <Reveal save={save} setSave={setSave} {...reveal} onClose={() => setReveal(null)} />}
+            <div className="rail right"><button onClick={follow}><i><Scroll /></i>Next up</button></div>
+          </>
+        } />}
+        {tab === 'chest' && <ChestScreen save={save} setSave={setSave} now={now} onDone={() => { go(null); say('Collected') }} />}
+        {tab === 'heroes' && <HeroScreen save={save} setSave={setSave} hero={hero} setHero={(h) => { setFresh(null); setHero(h) }} fresh={fresh} onGive={give} onCraft={(t) => { setLine(t); go('forge') }} />}
+        {tab === 'forge' && <ForgeScreen save={save} setSave={setSave} now={now} line={line} setLine={setLine} onReveal={open} />}
+        {tab === 'fuse' && <FuseScreen save={save} setSave={setSave} onFused={(p) => setReveal({ got: [p], unlocked: [] })} />}
+        {tab === 'gear' && <GearScreen save={save} onGive={give} />}
+        {tab === 'settings' && <SettingsScreen save={save} setSave={setSave} onReset={() => { setStage(0); go(null) }} />}
 
-      <nav className="navbar" aria-label="Menu">
-        {nav('heroes', 'Heroes', 'revere-head.png')}
-        {nav('forge', 'Forge', 'forge.png')}
-        <button className="nav hub" aria-pressed={tab === null} onClick={() => setTab(null)}>
-          <span className="swords"><Icon src="sword-1.png" size={46} /><Icon src="sword-1.png" size={46} /></span><span>Home</span>
-        </button>
-        {nav('fuse', 'Fuse', 'fuse.png')}
-        {nav('gear', 'Gear', 'chest-1.png')}
-      </nav>
+        <nav aria-label="Menu">
+          {nav('heroes', 'Heroes', <Helm />)}
+          {nav('forge', 'Forge', <AnvilIcon />)}
+          {nav(null, 'Home', <Swords />)}
+          {nav('fuse', 'Fuse', <Crystals />)}
+          {nav('gear', 'Gear', <Bag />)}
+        </nav>
+        <div className="toast" role="status">{toast && <p key={toast.n}>{toast.text}</p>}</div>
+      </div>
+      {reveal && <Reveal save={save} setSave={setSave} {...reveal} onClose={() => setReveal(null)} onGive={give} />}
     </div>
   )
 }
 
-export const Sprite = ({ name, size, tint }: { name: string; size: number; tint?: boolean }) => (
-  <img className={`sprite px ${tint ? 'watery' : ''}`} src={art(`${name}.gif`)} alt="" style={{ height: size }} />
-)
-
-export function duration(hours: number) {
-  const s = Math.max(1, Math.ceil(hours * 3600))
-  if (s < 300) return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
-  const m = Math.max(1, Math.ceil(hours * 60))
-  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`
+function Stage({ save, index, setStage, onBattle, rails }: { save: Save; index: number; setStage: (n: number) => void; onBattle: () => void; rails: ReactNode }) {
+  const stage = STAGES[index], locked = index > save.cleared, beaten = index < save.cleared
+  return (
+    <>
+      <main className="mid">
+        {rails}
+        <div className="gate">
+          <Gateway stage={index} />
+          {stage.enemies.map((e, i) => (
+            <figure key={`${index}-${i}`} className={locked ? 'locked' : ''} style={{ left: `${SPOTS[index][i]}%`, bottom: `${LIFT[i]}%`, width: `${stage.boss ? 72 : WIDTHS[e.art]}%` }}>
+              <Sprite name={e.art} tint={e.art === 'ooze' && e.element === 'Water'} />
+              <figcaption aria-label={`${e.name}, ${e.element}`}><ElementIcon of={e.element} /></figcaption>
+            </figure>
+          ))}
+        </div>
+      </main>
+      <div className="pick">
+        <button disabled={index === 0} onClick={() => setStage(index - 1)} aria-label="Previous stage"><Arrow /></button>
+        <div>
+          <p>{stage.label}</p>
+          <h1>{stage.name}</h1>
+          <p>{beaten ? 'Your chest fills faster' : locked ? `Win ${STAGES[index - 1].name} first` : `Rating ${Math.round(teamPower(save) * 100)}. Auto needs about ${stage.need.auto}`}</p>
+        </div>
+        <button disabled={index === STAGES.length - 1} onClick={() => setStage(index + 1)} aria-label="Next stage"><Arrow /></button>
+      </div>
+      <button className="btn" disabled={locked || beaten} onClick={onBattle}>{locked ? 'Locked' : beaten ? 'Beaten' : 'Battle'}</button>
+    </>
+  )
 }

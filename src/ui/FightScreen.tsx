@@ -2,15 +2,21 @@ import { useEffect, useRef, useState } from 'react'
 import { HEROES, STAGES, skillElement, type Skill, type SkillId } from '../rules/content'
 import { nextGoal, teamPower, teamSetup, type FightLog, type Save } from '../rules/economy'
 import { act, advance, alive, autoChoice, createFight, defender, enemyHealthLeft, rage, skillsOf, unit, upcoming, type Fight, type FightEvent, type Unit } from '../rules/fight'
-import { GAINS } from '../rules/items'
-import { ElementIcon, Gains, art } from './bits'
-import { Sprite, type SetSave, type Tab } from './Home'
+import { GAINS, GOODS } from '../rules/items'
+import { ElementIcon, GOOD_NAMES, GoodArt, Sprite, Tile, art, vars } from './bits'
+import type { SetSave, Tab } from './Home'
+import { Ground, Pause, SKILL_ICONS, TINTS } from './icons'
 
 type Props = {
   save: Save; setSave: SetSave; stageIndex: number; retry: boolean
   onFinish: (e: FightLog) => void; onRetry: () => void; onLeave: (tab: Tab | null, stage?: number) => void
 }
 type Beat = { n: number; events: FightEvent[] }
+
+// Where units stand on the field, as percentages from its left and bottom edges.
+const FOE_SPOTS: Record<number, number[]> = { 1: [50], 2: [31, 69], 3: [21, 50, 79] }
+const HERO_SPOTS = [[13, 13], [38, 6], [62, 6], [87, 13]]
+const HEALS = new Set<SkillId>(['restore', 'rejuvenate'])
 
 export function FightScreen({ save, setSave, stageIndex, retry, onFinish, onRetry, onLeave }: Props) {
   const stage = STAGES[stageIndex]
@@ -60,86 +66,93 @@ export function FightScreen({ save, setSave, stageIndex, retry, onFinish, onRetr
   const frontFoe = defender(fight.enemies)?.id, frontHero = defender(fight.heroes)?.id
   const line = beat.events.find((e) => e.type === 'act')
 
-  const card = (u: Unit) => {
-    const foe = u.side === 'enemy'
+  const mark = (u: Unit) =>
+    !alive(u) ? null
+      : aimed.has(u.id) ? <i className="bad">Wallop next</i>
+      : u.charging ? <i>Charging</i>
+      : u.protecting ? <i>Shielding</i>
+      : u.riposte ? <i>Riposte</i>
+      : u.sear > 0 ? <i>Seared {u.sear}</i>
+      : u.wilt > 0 ? <i className="bad">Wilted</i>
+      : u.id === frontFoe || u.id === frontHero ? <i>In front</i>
+      : u.id === 'revere' && u.hits % 7 ? <i>Lucky {u.hits % 7}/7</i>
+      : null
+  const card = (u: Unit, i: number) => {
+    const foe = u.side === 'enemy', [x, y] = foe ? [FOE_SPOTS[fight.enemies.length][i], 50] : HERO_SPOTS[i]
     const canPick = !!picking && alive(u) && (picking.target === 'enemy') === foe
-    const el = u.own ?? u.weapon
     const floats = beat.events.filter((e) => 'amount' in e && e.dst === u.id) as Extract<FightEvent, { amount: number }>[]
-    const size = foe ? (u.art === 'oak' ? 150 : 100) * u.size : 84
+    const moves = line?.type === 'act' && line.src === u.id
     return (
       <button
         key={u.id} disabled={!canPick} onClick={() => picking && choose(picking.id, u.id)}
         className={`unit ${u.side} ${alive(u) ? '' : 'down'} ${canPick ? 'pick' : ''} ${hero === u.id ? 'active' : ''} ${aimed.has(u.id) ? 'aimed' : ''}`}
-        aria-label={`${u.name}, ${Math.ceil(u.hp)} of ${Math.round(u.max)} health`}
+        style={vars({ '--x': `${x}%`, '--y': `${y}%`, '--z': `${foe ? (u.art === 'oak' ? 118 * u.size : 96) : 76}px` })}
+        aria-label={`${u.name}, ${Math.ceil(u.hp)} of ${Math.round(u.max)} health${u.weapon ? `, ${u.weapon}` : ''}`}
       >
-        <span className="body" key={floats.length ? beat.n : 'still'} data-hurt={floats.some((e) => e.type === 'hit') || undefined}>
-          <Sprite name={u.art} size={size} tint={u.art === 'ooze' && u.weapon === 'Water'} />
-          {floats.map((e, i) => (
-            <span key={i} className={`float ${e.type} ${e.type === 'hit' && (e.weak || e.crit) ? 'strong' : ''}`} style={{ left: `${50 + (i % 2 ? 18 : -10 * Math.min(i, 1))}%`, animationDelay: `${(i * 0.12) / speed}s` }}>
+        <span className={`body ${moves ? 'moves' : ''} ${floats.some((e) => e.type === 'hit') ? 'hurt' : ''}`} key={floats.length || moves ? beat.n : 'still'}>
+          <Sprite name={u.art} tint={u.art === 'ooze' && u.weapon === 'Water'} />
+          {floats.map((e, n) => (
+            <span key={n} className={`float ${e.type} ${e.type === 'hit' && (e.weak || e.crit) ? 'strong' : ''}`} style={{ marginLeft: n * 46 - (floats.length - 1) * 23, animationDelay: `${(n * 0.12) / speed}s` }}>
               {e.type === 'heal' ? '+' : ''}{Math.round(e.amount)}{e.type === 'hit' && e.crit ? '!' : ''}
             </span>
           ))}
         </span>
-        <span className="name">{el && <ElementIcon of={el} size={16} />}{u.name}</span>
-        <span className="hp"><i style={{ width: `${(u.hp / u.max) * 100}%` }} /><b>{Math.ceil(u.hp)}</b></span>
-        <span className="marks">
-          {(u.id === frontFoe || u.id === frontHero) && <i>Defender</i>}
-          {aimed.has(u.id) && <i className="bad">Wallop next</i>}
-          {u.protecting && <i>Shielding</i>}
-          {u.riposte && <i>Riposte</i>}
-          {u.charging && <i>Charging</i>}
-          {u.sear > 0 && <i className="hot">Sear {u.sear}</i>}
-          {u.wilt > 0 && <i className="bad">Wilt</i>}
-          {u.id === 'revere' && <i>Lucky {u.hits % 7}/7</i>}
-        </span>
+        <span className="life">{foe && alive(u) && u.weapon && <ElementIcon of={u.weapon} />}<span className="hp"><i style={{ width: `${(u.hp / u.max) * 100}%` }} /></span></span>
+        <span className="mark">{mark(u)}</span>
       </button>
     )
   }
 
   return (
-    <div className="fight">
+    <div className="scr fight" style={vars({ '--h': TINTS[stageIndex] })}>
       <header className="fight-top">
-        <button onClick={() => setPaused(true)} aria-label="Pause">❚❚</button>
-        <div><b>{stage.name}</b><small className={multiplier > 1.05 ? 'rage' : ''}>{multiplier > 1.05 ? `Enraged: ${multiplier < 10 ? multiplier.toFixed(1) : Math.round(multiplier)}x damage` : `Round ${Math.floor(fight.time) + 1}`}</small></div>
-        <button aria-pressed={speed === 2} onClick={() => setSave((s) => ({ ...s, speed: s.speed === 1 ? 2 : 1 }))} aria-label="Double speed">{speed}x</button>
-        <button aria-pressed={auto} onClick={() => setSave((s) => ({ ...s, auto: !s.auto }))}>Auto</button>
+        <div>{!fight.result && <button onClick={() => setPaused(true)} aria-label="Pause"><Pause /></button>}</div>
+        <div><h1>{stage.name}</h1><p className={multiplier > 1.05 ? 'rage' : ''}>{multiplier > 1.05 ? `Enraged${multiplier < 10 ? `, ${multiplier.toFixed(1)}x damage` : ''}` : `Round ${Math.floor(fight.time) + 1}`}</p></div>
+        <div>{!fight.result && <>
+          <button aria-pressed={speed === 2} onClick={() => setSave((s) => ({ ...s, speed: s.speed === 1 ? 2 : 1 }))} aria-label="Double speed">{speed}x</button>
+          <button aria-pressed={auto} onClick={() => setSave((s) => ({ ...s, auto: !s.auto }))}>Auto</button>
+        </>}</div>
       </header>
       <ol className="queue" aria-label="Turn order">
-        {upcoming(fight, 7).map((id, i) => {
+        {!fight.result && upcoming(fight, 7).map((id, i) => {
           const u = unit(fight, id)
-          return <li key={i} className={u.side}><img className="px" src={art(u.side === 'hero' ? `${u.id}-head.png` : `${u.art}.gif`)} alt={u.name} /></li>
+          return <li key={i} className={u.side}><img src={art(u.side === 'hero' ? `${u.id}-cut.png` : `${u.art}.gif`)} alt={u.name} /></li>
         })}
       </ol>
-      <div className={`foes n${fight.enemies.length}`}>{fight.enemies.map(card)}</div>
-      <p className="call" role="status">{line && line.type === 'act' && <span key={beat.n}>{unit(fight, line.src).name}: {line.label}</span>}</p>
-      <div className="team">{fight.heroes.map(card)}</div>
+      <main className="mid"><div className="field"><Ground stage={stageIndex} />{fight.enemies.map(card)}{fight.heroes.map(card)}</div></main>
 
       <section className="hand">
-        {hero ? (
+        {fight.result ? <Result save={save} stageIndex={stageIndex} fight={fight} onRetry={onRetry} onLeave={onLeave} /> : (
           <>
-            <p>{picking ? <>Choose {picking.target === 'ally' ? 'an ally' : 'an enemy'} for {picking.name}. <button onClick={() => setPicking(null)}>Back</button></> : `${HEROES[hero].name}'s turn`}</p>
-            <div className="cards">
-              {skillsOf(fight, hero).map((s) => {
-                const u = unit(fight, hero), el = s.hurts && skillElement(s.id, u.own, u.weapon)
-                return (
-                  <button key={s.id} disabled={s.wait > 0} aria-pressed={picking?.id === s.id} onClick={() => (s.target ? setPicking(s) : choose(s.id))}>
-                    <b>{el && <ElementIcon of={el} size={16} />}{s.name}</b><small>{s.wait > 0 ? `Ready in ${s.wait} ${s.wait === 1 ? 'turn' : 'turns'}` : s.short}</small>
-                  </button>
-                )
-              })}
-            </div>
+            <p className="call" role="status">
+              {picking ? <>Choose {picking.target === 'ally' ? 'an ally' : 'an enemy'} <button onClick={() => setPicking(null)}>Cancel</button></>
+                : hero ? <b>{HEROES[hero].name}'s turn</b>
+                : line?.type === 'act' ? <span key={beat.n}><b>{unit(fight, line.src).name}</b>: {line.label}</span>
+                : auto && 'Auto is playing'}
+            </p>
+            {hero && (
+              <div className="skills-row">
+                {skillsOf(fight, hero).map((s) => {
+                  const u = unit(fight, hero), el = s.hurts && skillElement(s.id, u.own, u.weapon)
+                  return (
+                    <button key={s.id} className={HEALS.has(s.id) ? 'heal' : el || ''} disabled={s.wait > 0} aria-pressed={picking?.id === s.id} onClick={() => (s.target ? setPicking(s) : choose(s.id))}>
+                      <i>{SKILL_ICONS[s.id]}{s.wait > 0 && <b>{s.wait}</b>}</i>{s.name}<small>{s.wait > 0 ? `Ready in ${s.wait} ${s.wait === 1 ? 'turn' : 'turns'}` : s.short}</small>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
           </>
-        ) : <p>{auto ? 'Auto is playing. Tap Auto to take over.' : '\u00a0'}</p>}
+        )}
       </section>
 
       {paused && !fight.result && (
-        <div className="over"><div className="panel">
-          <h2>Paused</h2><p>{stage.tip}</p>
-          <button className="btn wide" onClick={() => setPaused(false)}>Keep fighting</button>
-          <button className="btn alt wide" onClick={() => onLeave(null)}>Leave fight</button>
-        </div></div>
+        <div className="paused" role="dialog" aria-label="Paused">
+          <h1>Paused</h1><p>{stage.tip}</p>
+          <button className="btn" onClick={() => setPaused(false)}>Keep fighting</button>
+          <button className="btn alt" onClick={() => onLeave(null)}>Leave fight</button>
+        </div>
       )}
-      {fight.result && <Result save={save} stageIndex={stageIndex} fight={fight} onRetry={onRetry} onLeave={onLeave} />}
     </div>
   )
 }
@@ -149,25 +162,25 @@ function Result({ save, stageIndex, fight, onRetry, onLeave }: { save: Save; sta
   const left = Math.max(1, Math.round(enemyHealthLeft(fight) * 100)), best = Math.max(1, Math.round((save.best[stage.id] ?? 1) * 100))
   const goal = nextGoal(save, Date.now(), stageIndex, true)
   if (win) {
-    const last = stageIndex === STAGES.length - 1
+    const last = stageIndex === STAGES.length - 1, gains = GAINS[stage.id]
     return (
-      <div className="over late"><div className="panel win">
-        <h2>{stage.boss ? 'Loathing Oak falls!' : 'Victory!'}</h2>
-        <p>Won in {fight.turns} turns.</p>
-        <p className="note">Your chest now gains this much more every day:</p>
-        <p className="haul"><Gains goods={GAINS[stage.id]} /></p>
-        <button className="btn wide" onClick={() => onLeave(null, last ? stageIndex : stageIndex + 1)}>{last ? 'Home' : `On to ${STAGES[stageIndex + 1].name}`}</button>
-      </div></div>
+      <div className="result">
+        <h1>{stage.boss ? 'Loathing Oak falls!' : 'Victory!'}</h1>
+        <p>Your chest now gains this much more a day</p>
+        <div className="haul">{GOODS.filter((g) => gains[g]).map((g) => <Tile key={g} mat note={`+${gains[g]}`} label={`${gains[g]} ${GOOD_NAMES[g]}`}><GoodArt of={g} /></Tile>)}</div>
+        <button className="btn" onClick={() => onLeave(null, last ? stageIndex : stageIndex + 1)}>{last ? 'Home' : 'Next stage'}</button>
+      </div>
     )
   }
   return (
-    <div className="over late"><div className="panel">
-      <h2>{left <= 25 ? "So close" : "Defeated"}</h2>
-      <p>{stage.boss ? `${stage.name} reached ${left}% health.` : `The enemies had ${left}% health left.`}{best < left ? ` Your best is ${best}%.` : ''}</p>
-      <span className="hp"><i style={{ width: `${left}%` }} /></span>
-      <p className="tip">{goal.text}</p>
-      <button className="btn wide" onClick={onRetry}>Try again</button>
-      <button className="btn alt wide" onClick={() => onLeave(goal.go === 'battle' ? null : goal.go)}>{goal.go === 'battle' ? 'Home' : 'Get stronger'}</button>
-    </div></div>
+    <div className="result">
+      <h1>{left <= 25 ? 'So close!' : 'Defeated'}</h1>
+      <p>The enemies had {left}% health left{best < left ? `. Your best is ${best}%` : ''}</p>
+      <p className="hint">{goal.text}</p>
+      <div className="row">
+        <button className="btn alt" onClick={() => onLeave(goal.go === 'battle' ? null : goal.go)}>{goal.go === 'battle' ? 'Home' : 'Get stronger'}</button>
+        <button className="btn" onClick={onRetry}>Try again</button>
+      </div>
+    </div>
   )
 }
