@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error untyped reference script
 import { fight as paperFight } from '../../balance/ch2.mjs'
-import { HEROES, STAGES, beatenBy, damageTaken, type Element, type HeroId } from './content'
+import { HEROES, HERO_IDS, STAGES, damageTaken, type Element, type HeroId } from './content'
 import { act, advance, autoChoice, createFight, enemyHealthLeft, unit, upcoming, type Fight, type HeroSetup } from './fight'
+import { ARMOR_SLOTS, blueprint, sumStats, trinketOf, type Quality } from './items'
 
 type Weapons = Partial<Record<HeroId, Element>>
 const team = (power: number, weapons: Weapons = {}) =>
@@ -26,8 +27,19 @@ describe('matches the paper fights', () => {
   })
 })
 
-it('auto wins at the power shown to players', () => {
-  for (const s of STAGES) expect(play(createFight(s, team(s.need.auto / 100 + 0.02, { revere: beatenBy(s.enemies.at(-1)!.element) }))).result, s.name).toBe('win')
+describe('gear that suits the stage', () => {
+  /** One code per hero, front to back: weapon, armor and trinket numbers. All of it can be made by the time the stage opens. */
+  const SUITS = ['221 223 223 223', '221 223 223 222', '223 223 323 322', '332 342 242 243', '222 442 423 243'], PLAIN = '110 110 110 110', STRONGEST = '421 421 421 421'
+  const winRate = (stage: number, codes: string, q: Quality = 0) => {
+    const t = Object.fromEntries(HERO_IDS.map((h, i) => {
+      const [w, a, c] = codes.split(' ')[i], piece = (id: string) => ({ id, q }), armor = ARMOR_SLOTS.map((x) => piece(`${x}-${a}`)), weapon = piece(`${HEROES[h].weapon}-${w}`)
+      return [h, { power: 1 + 0.05 * stage, gear: sumStats([weapon, ...armor]), weapon: blueprint(weapon.id).element, armor: armor.flatMap((p) => blueprint(p.id).element ?? []), trinket: trinketOf(c === '0' ? null : piece(`trinket-${c}`)) }]
+    })) as Record<HeroId, HeroSetup>
+    return Array.from({ length: 40 }, (_, i) => play(createFight(STAGES[stage], t, i * 7919 + 1)).result === 'win').filter(Boolean).length / 40
+  }
+  it('wins every stage on auto, even at Common', () => { for (let i = 0; i < STAGES.length; i++) expect(winRate(i, SUITS[i]), STAGES[i].name).toBeGreaterThan(0.8) })
+  it('is needed after the first stage: plain gear loses', () => { for (let i = 1; i < STAGES.length; i++) expect(winRate(i, PLAIN), STAGES[i].name).toBeLessThan(0.1) })
+  it('beats rarity on stages 3 and 4, where one strong Fire set is not enough', () => { for (const i of [2, 3]) expect(winRate(i, STRONGEST, 2), STAGES[i].name).toBeLessThan(0.2) })
 })
 
 describe('crits', () => {

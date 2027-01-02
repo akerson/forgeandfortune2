@@ -37,9 +37,9 @@ export function SettingsScreen({ save, setSave, onReset }: { save: Save; setSave
             <button className="btn alt" onClick={() => setSave((s) => setCleared(s, STAGES.length, Date.now()))}>Open all stages</button>
             <button className="btn alt" onClick={() => setSave((s) => ({ ...s, skipped: s.skipped + 1 }))}>Skip 1 hour</button>
             <button className="btn alt" onClick={() => setSave((s) => ({ ...s, gold: s.gold + 500, bag: { iron: s.bag.iron + 200, wood: s.bag.wood + 200, cloth: s.bag.cloth + 200 }, parts: { fire: s.parts.fire + 10, water: s.parts.water + 10, silk: s.parts.silk + 10, heartwood: s.parts.heartwood + 10 } }))}>Add resources</button>
-            <button className="btn alt" onClick={() => setSave((s) => ({ ...s, powerOverride: o ? null : 1 }))}>{o ? 'Use real rating' : 'Set rating'}</button>
+            <button className="btn alt" onClick={() => setSave((s) => ({ ...s, powerOverride: o ? null : 1 }))}>{o ? 'Use real stats' : 'Set strength'}</button>
           </div>
-          {o && <label className="slider">Team rating {Math.round(o * 100)}<input type="range" min="50" max="220" value={Math.round(o * 100)} onChange={(e) => { const v = +e.target.value / 100; setSave((s) => ({ ...s, powerOverride: v })) }} /></label>}
+          {o && <label className="slider">Team strength, gear ignored {Math.round(o * 100)}<input type="range" min="50" max="220" value={Math.round(o * 100)} onChange={(e) => { const v = +e.target.value / 100; setSave((s) => ({ ...s, powerOverride: v })) }} /></label>}
         </>
       )}
       <h3>Start over</h3>

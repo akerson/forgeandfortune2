@@ -1,6 +1,6 @@
 // The fight rules, with no interface code. Same team, choices and seed: same fight.
 import { BEATS, HEROES, HERO_IDS, damageTaken, skillElement, statsAt, type Element, type EnemyAct, type HeroId, type Skill, type SkillId, type Stage } from './content'
-import type { Trinket } from './items'
+import type { Stats, Trinket } from './items'
 import { random } from './random'
 
 export type Unit = {
@@ -40,8 +40,8 @@ export type Fight = {
   seed: number | null
 }
 
-/** `own` replaces the hero's usual element, for comparing rules. */
-export type HeroSetup = { power: number; weapon: Element | null; armor: Element[]; trinket?: Trinket | null; own?: Element | null }
+/** `power` is what levels multiply stamina and attack by. `own` replaces the hero's usual element, for comparing rules. */
+export type HeroSetup = { power: number; gear?: Stats; weapon: Element | null; armor: Element[]; trinket?: Trinket | null; own?: Element | null }
 export type Choice = { skill: SkillId; target?: string }
 
 const MAX_TURNS = 300
@@ -56,7 +56,7 @@ const blank = {
 export function createFight(stage: Stage, team: Record<HeroId, HeroSetup>, seed: number | null = null): Fight {
   return {
     heroes: HERO_IDS.map((id) => {
-      const t = team[id], stats = statsAt(id, t.power)
+      const t = team[id], stats = statsAt(id, t.power, t.gear)
       return { ...blank, id, name: HEROES[id].name, side: 'hero', art: id, size: 1, ...stats, hp: stats.max, weapon: t.weapon, armor: t.armor,
         own: t.own === undefined ? HEROES[id].element : t.own, trinket: t.trinket ?? null, gauge: t.trinket?.kind === 'swift' ? 100 * t.trinket.amount : 0, ready: {}, acts: [] }
     }),

@@ -1,5 +1,6 @@
 // Chapter 1 data. Numbers come from the design doc; balance/e14.mjs is the reference, except that
-// the elements, and the spider's and Oak's health, were retuned for three elements and Zoe's own Fire.
+// the elements were retuned for three elements and Zoe's own Fire, and stages 2 to 5 were made 1.3 to 1.6 times tougher
+// once gear had real stats, so each one needs gear that suits it.
 export const ELEMENTS = ['Fire', 'Water', 'Nature'] as const
 export type Element = (typeof ELEMENTS)[number]
 
@@ -76,10 +77,10 @@ export const HEROES: Record<HeroId, Hero> = {
   },
 }
 
-/** A hero's stats at a rating, where 1 is a brand new hero. Levels and gear raise stamina and power. */
-export const statsAt = (id: HeroId, rating: number) => {
-  const { hp, def, pow, spd, crit } = HEROES[id]
-  return { max: hp * rating, pow: pow * rating, def, spd, crit }
+/** A hero's stats. `rating` is what levels multiply stamina and attack by, starting at 1. Gear adds on top. */
+export const statsAt = (id: HeroId, rating: number, gear: { hp?: number; pow?: number; def?: number; spd?: number; crit?: number } = {}) => {
+  const { hp, def, pow, spd, crit } = HEROES[id], { hp: moreHp = 0, pow: morePow = 0, def: moreDef = 0, spd: moreSpd = 0, crit: moreCrit = 0 } = gear
+  return { max: hp * rating + moreHp, pow: pow * rating + morePow, def: def + moreDef, spd: spd + moreSpd, crit: crit + moreCrit / 100 }
 }
 
 /** The first skill always follows the weapon. The others follow the hero, or the weapon if the hero has no element. */
@@ -97,8 +98,6 @@ export type Stage = {
   enemies: EnemySpec[]
   /** Enemy damage multiplies by (1 + growth) each round after `calm` rounds. */
   enrage: { calm: number; growth: number }
-  /** Percent power that wins with the right knife and no armor. `auto` is measured; `manual` is from paper, before Zoe had her own element. */
-  need: { manual: number; auto: number }
   boss?: boolean
 }
 
@@ -112,38 +111,38 @@ export const STAGES: Stage[] = [
       { id: 'ooze', name: 'Green Ooze', art: 'ooze', hp: 1700, def: 20, pow: 115, spd: 80, element: 'Nature', acts: oozeActs },
       { id: 'bee', name: 'Bumbling Bee', art: 'bee', hp: 890, def: 10, pow: 120, spd: 105, element: 'Nature', acts: beeActs },
     ],
-    enrage: { calm: 1, growth: 3 }, need: { manual: 80, auto: 78 },
+    enrage: { calm: 1, growth: 3 },
   },
   {
-    id: '2', label: 'Stage 2', name: 'Bee Crossing', tip: 'Bees hit harder at full health. Zoe can chip them all at once.',
+    id: '2', label: 'Stage 2', name: 'Bee Crossing', tip: 'Bees hit hardest at full health. Fire weapons and armor help most here.',
     enemies: [
-      { id: 'ooze', name: 'Green Ooze', art: 'ooze', hp: 1280, def: 20, pow: 125, spd: 80, element: 'Water', acts: oozeActs },
-      { id: 'bee1', name: 'Bumbling Bee', art: 'bee', hp: 550, def: 10, pow: 135, spd: 105, element: 'Nature', acts: beeActs },
-      { id: 'bee2', name: 'Bumbling Bee', art: 'bee', hp: 550, def: 10, pow: 135, spd: 105, element: 'Nature', acts: beeActs },
+      { id: 'ooze', name: 'Green Ooze', art: 'ooze', hp: 1660, def: 20, pow: 160, spd: 80, element: 'Water', acts: oozeActs },
+      { id: 'bee1', name: 'Bumbling Bee', art: 'bee', hp: 720, def: 10, pow: 175, spd: 105, element: 'Nature', acts: beeActs },
+      { id: 'bee2', name: 'Bumbling Bee', art: 'bee', hp: 720, def: 10, pow: 175, spd: 105, element: 'Nature', acts: beeActs },
     ],
-    enrage: { calm: 1, growth: 3 }, need: { manual: 96, auto: 110 },
+    enrage: { calm: 1, growth: 3 },
   },
   {
-    id: '3', label: 'Stage 3', name: 'Webbed Path', tip: 'The spider hits your back row, three times as hard until it is hurt. Water is strong against it.',
+    id: '3', label: 'Stage 3', name: 'Webbed Path', tip: 'The spider hits your back row, three times as hard until it is hurt. Water weapons are strong against it.',
     enemies: [
-      { id: 'mush', name: 'Minimush', art: 'minimush', hp: 1270, def: 30, pow: 130, spd: 85, element: 'Nature', acts: [{ do: 'wilt', mult: 1 }, { do: 'strike', mult: 1 }] },
-      { id: 'spider', name: 'Scary Spider', art: 'spider', hp: 1220, def: 15, pow: 155, spd: 95, element: 'Fire', acts: [{ do: 'back', mult: 1, fresh: 3 }] },
+      { id: 'mush', name: 'Minimush', art: 'minimush', hp: 2030, def: 30, pow: 210, spd: 85, element: 'Nature', acts: [{ do: 'wilt', mult: 1 }, { do: 'strike', mult: 1 }] },
+      { id: 'spider', name: 'Scary Spider', art: 'spider', hp: 1950, def: 15, pow: 250, spd: 95, element: 'Fire', acts: [{ do: 'back', mult: 1, fresh: 3 }] },
     ],
-    enrage: { calm: 1, growth: 3 }, need: { manual: 98, auto: 116 },
+    enrage: { calm: 1, growth: 3 },
   },
   {
-    id: '4', label: 'Stage 4', name: 'Sapling Grove', tip: 'Little Oak announces its Wallop. Beorn can shield the target.',
+    id: '4', label: 'Stage 4', name: 'Sapling Grove', tip: 'They hit hard, so win quickly. Silk armor helps your attackers act sooner.',
     enemies: [
-      { id: 'scout', name: 'Elf Scout', art: 'scout', hp: 1140, def: 15, pow: 155, spd: 100, element: 'Fire', acts: [{ do: 'strike', mult: 1 }, { do: 'strike', mult: 2 }] },
-      { id: 'sapling', name: 'Little Oak', art: 'oak', size: 0.7, hp: 2980, def: 20, pow: 160, spd: 80, element: 'Nature', acts: [{ do: 'strike', mult: 1 }, { do: 'strike', mult: 1 }, { do: 'aim', mult: 0 }, { do: 'wallop', mult: 2.5 }] },
+      { id: 'scout', name: 'Elf Scout', art: 'scout', hp: 1710, def: 15, pow: 230, spd: 100, element: 'Fire', acts: [{ do: 'strike', mult: 1 }, { do: 'strike', mult: 2 }] },
+      { id: 'sapling', name: 'Little Oak', art: 'oak', size: 0.7, hp: 4470, def: 20, pow: 240, spd: 80, element: 'Nature', acts: [{ do: 'strike', mult: 1 }, { do: 'strike', mult: 1 }, { do: 'aim', mult: 0 }, { do: 'wallop', mult: 2.5 }] },
     ],
-    enrage: { calm: 0.5, growth: 3 }, need: { manual: 116, auto: 132 },
+    enrage: { calm: 0.5, growth: 3 },
   },
   {
-    id: 'oak', label: 'Boss', name: 'Loathing Oak', tip: 'Tree Wallop hits a marked hero hard. Shield them with Beorn.', boss: true,
+    id: 'oak', label: 'Boss', name: 'Loathing Oak', tip: 'Fire is strong against it. When it marks a hero for Tree Wallop, shield them with Beorn.', boss: true,
     enemies: [
-      { id: 'oak', name: 'Loathing Oak', art: 'oak', size: 1.25, hp: 12000, def: 30, pow: 145, spd: 80, element: 'Nature', acts: [{ do: 'strike', mult: 1.5 }, { do: 'strike', mult: 1.5 }, { do: 'aim', mult: 1 }, { do: 'wallop', mult: 3.5 }] },
+      { id: 'oak', name: 'Loathing Oak', art: 'oak', size: 1.25, hp: 18000, def: 30, pow: 220, spd: 80, element: 'Nature', acts: [{ do: 'strike', mult: 1.5 }, { do: 'strike', mult: 1.5 }, { do: 'aim', mult: 1 }, { do: 'wallop', mult: 3.5 }] },
     ],
-    enrage: { calm: 4, growth: 1 }, need: { manual: 138, auto: 144 },
+    enrage: { calm: 4, growth: 1 },
   },
 ]

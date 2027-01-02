@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
-import { BEATS, beatenBy, damageTaken, type Element } from '../rules/content'
-import { elementOf } from '../rules/economy'
-import { GOODS, PARTS, QUALITIES, blueprint, piecePower, slotOf, trinketOf, type Good, type Goods, type Part, type Piece, type Quality } from '../rules/items'
+import { BEATS, HEROES, beatenBy, damageTaken, type Element, type HeroId } from '../rules/content'
+import { MARKS, boost, elementOf, owned, type Save } from '../rules/economy'
+import { GOODS, PARTS, QUALITIES, STATS, STAT_NAMES, blueprint, pieceName, pieceStats, slotOf, trinketOf, type Good, type Goods, type Part, type Piece, type Quality, type Stat } from '../rules/items'
 
 export const art = (name: string) => `./art/${name}`
 const ICONS: Record<Element, string> = { Fire: 'fire.png', Water: 'water.png', Nature: 'nature.png' }
@@ -55,19 +55,62 @@ export function Panel({ title, onClose, children }: { title: string; onClose: ()
 }
 
 export const percent = (n: number) => `${Math.round(n * 100)}%`
-/** Small bonuses need the decimal: a third of a set can be under 1%. */
+/** Small bonuses need the decimal. */
 export const fine = (n: number) => `${Math.round(n * 1000) / 10}%`
-/** What a piece does, in a few words. */
-export function brag(p: Piece) {
-  const t = trinketOf(p)
-  return t ? { mend: `Heals ${fine(t.amount)} a turn`, swift: `First turn ${percent(t.amount)} sooner`, focus: `Skills ${fine(t.amount)} stronger` }[t.kind] : `+${fine(piecePower(p))} power`
+const signed = (k: Stat, n: number) => `${n < 0 ? '−' : '+'}${Math.abs(n)}${k === 'crit' ? '%' : ''} ${STAT_NAMES[k]}`
+/** How a hero's stats change if this piece replaces the one they wear. */
+export const changes = (s: Save, p: Piece, worn: Piece | null) => {
+  const a = pieceStats(p, boost(s, p.id)), b = pieceStats(worn, boost(s, p.id))
+  return STATS.map((k) => ({ k, n: (a[k] ?? 0) - (b[k] ?? 0) })).filter((x) => x.n).map(({ k, n }) => ({ text: signed(k, n), up: n > 0 }))
 }
-/** The same in full. */
-export function effect(p: Piece) {
-  const e = elementOf(p), t = trinketOf(p)
+/** What giving a hero this piece would change, next to what they wear now. */
+export function Change({ save, hero, p, worn, bare }: { save: Save; hero: HeroId; p: Piece; worn: Piece | null; bare?: boolean }) {
+  const name = HEROES[hero].name, list = changes(save, p, worn)
+  if (!worn && !bare) return <>{name} has nothing there</>
+  if (blueprint(p.id).trinket) return <>{bare ? brag(save, p) : `${name} has the ${pieceName(worn!)}`}</>
+  return <span className="change">{bare ? 'Change' : name}: {list.length ? list.map((x) => <span key={x.text} className={x.up ? 'more' : 'less'}>{x.text}</span>) : 'no change'}</span>
+}
+/** What a piece does, in a few words. */
+export function brag(s: Save, p: Piece) {
+  const t = trinketOf(p, boost(s, p.id))
+  return t ? { mend: `Heals ${fine(t.amount)} a turn`, swift: `First turn ${percent(t.amount)} sooner`, focus: `Skills ${fine(t.amount)} stronger` }[t.kind] : changes(s, p, null).map((x) => x.text).join(', ')
+}
+/** What a piece's element does for whoever wears it. */
+export function elementText(p: Piece) {
+  const e = elementOf(p)
+  return !e ? '' : slotOf(p.id) === 'weapon' ? `2x damage to ${BEATS[e]}` : `${percent(1 - damageTaken([e], BEATS[e]))} less damage from ${BEATS[e]}, more from ${beatenBy(e)}`
+}
+/** What a piece does, in full. */
+export function effect(s: Save, p: Piece) {
+  const t = trinketOf(p, boost(s, p.id)), element = elementText(p)
   if (t) return { mend: `Heals ${fine(t.amount)} of stamina at the start of each turn`, swift: `First turn comes ${percent(t.amount)} sooner`, focus: `Second and third skills are ${fine(t.amount)} stronger` }[t.kind]
-  const extra = !e ? '' : slotOf(p.id) === 'weapon' ? `. 2x damage to ${BEATS[e]}` : `. ${percent(1 - damageTaken([e], BEATS[e]))} less damage from ${BEATS[e]}, more from ${beatenBy(e)}`
-  return `+${fine(piecePower(p))} stamina and power${extra}`
+  return `${brag(s, p)}${element && `. ${element}`}`
+}
+/** How much of something is owned, out of how much is needed. */
+export const CostTile = ({ save, of: g, n, calm }: { save: Save; of: Good; n: number; calm?: boolean }) => {
+  const own = owned(save, g)
+  return <Tile mat className={own < n && !calm ? 'short' : ''} note={`${brief(own)}/${brief(n)}`} label={`${GOOD_NAMES[g]}, ${own} of ${n}`}><GoodArt of={g} /></Tile>
+}
+/** Tiles split between the left and right of the centre. */
+export function Sides({ items }: { items: ReactNode[] }) {
+  const half = Math.ceil(items.length / 2)
+  return <div className="sides">{[items.slice(0, half), items.slice(half)].map((list, k) => <div key={k}>{list.map((x, i) => <div key={i} className="ing" style={vars({ '--i': k * half + i, '--to': k ? '-36cqw' : '36cqw' })}>{x}</div>)}</div>)}</div>
+}
+/** A piece's stats in a row of boxes, and what its element does. */
+export function StatBox({ save, p }: { save: Save; p: Piece }) {
+  const stats = pieceStats(p, boost(save, p.id)), element = elementText(p)
+  return (
+    <div className="statbox">
+      {trinketOf(p) ? <p>{brag(save, p)}</p> : <dl>{STATS.filter((k) => stats[k]).map((k) => <div key={k}><dt>{STAT_NAMES[k]}</dt><dd className={stats[k]! < 0 ? 'less' : ''}>{stats[k]! < 0 && '−'}{Math.abs(stats[k]!)}{k === 'crit' && '%'}</dd></div>)}</dl>}
+      {element && <p>{element}</p>}
+    </div>
+  )
+}
+/** Progress towards mastering a piece. `from` makes it fill up from an earlier count. */
+export function Mastery({ n, from = n }: { n: number; from?: number }) {
+  const [shown, setShown] = useState(from), last = MARKS.at(-1)!.at
+  useEffect(() => { const t = setTimeout(() => setShown(n), 350); return () => clearTimeout(t) }, [n])
+  return <span className="track"><i style={{ width: percent(Math.min(1, shown / last)) }} />{MARKS.map((m) => <b key={m.at} className={shown >= m.at ? 'hit' : ''} style={{ left: percent(m.at / last) }} />)}</span>
 }
 export const PieceTile = (props: { p: Piece; on?: boolean; note?: ReactNode; good?: boolean; label?: string; onClick?: () => void; className?: string }) => (
   <Tile {...props} q={props.p.q} label={props.label ?? `${QUALITIES[props.p.q]} ${blueprint(props.p.id).name}`}><PieceArt id={props.p.id} /></Tile>

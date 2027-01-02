@@ -6,7 +6,7 @@ const KEY = 'ff2-save-5', OLDER = [['ff2-save-4', 4], ['ff2-save-3', 3], ['ff2-s
 export function load(): Save {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Save | null
-    if (s?.version === 5) return s
+    if (s?.version === 5) return upgrade(s)
     for (const [key, version] of OLDER) {
       const old = JSON.parse(localStorage.getItem(key) ?? 'null')
       if (old?.version === version) return upgrade(old)
